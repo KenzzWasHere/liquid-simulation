@@ -1,0 +1,2126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LIQUID SIMULATION— Living Liquid Metal</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@300;400;500;600;700;800&family=Space+Mono:wght@400;700&display=swap');
+
+:root {
+  --blue: #4a9eff;
+  --blue-dim: rgba(74,158,255,0.15);
+  --chrome: rgba(200,220,255,0.9);
+  --glass: rgba(255,255,255,0.04);
+  --glass-border: rgba(255,255,255,0.08);
+  --neon: rgba(80,160,255,0.6);
+  --text: rgba(255,255,255,0.85);
+  --text-dim: rgba(255,255,255,0.3);
+  --mono: 'Space Mono', monospace;
+  --display: 'Syne', sans-serif;
+}
+
+*, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+
+html, body {
+  width:100vw; height:100vh; overflow:hidden;
+  background:#000; color:var(--text);
+  font-family: var(--display);
+  cursor: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+#glCanvas { position:fixed; inset:0; z-index:1; display:block; }
+#fxCanvas { position:fixed; inset:0; z-index:2; pointer-events:none; }
+
+/* Flash overlay for explosion */
+#flashOverlay {
+  position:fixed; inset:0; z-index:8; pointer-events:none;
+  background:radial-gradient(ellipse at center, rgba(120,180,255,0.9) 0%, rgba(60,100,255,0.4) 40%, transparent 70%);
+  opacity:0; transition:none;
+}
+
+/* Pressure ring indicator */
+#pressureRing {
+  position:fixed; z-index:9; pointer-events:none;
+  border-radius:50%;
+  border:2px solid rgba(100,180,255,0.0);
+  transform:translate(-50%,-50%);
+  transition:none;
+  box-shadow:0 0 0 0 rgba(100,180,255,0);
+}
+
+/* Phase indicator */
+#phaseLabel {
+  position:fixed; top:50%; left:50%; transform:translate(-50%,-50%);
+  z-index:60; pointer-events:none;
+  font-family:var(--mono); font-size:10px; letter-spacing:4px;
+  color:rgba(100,180,255,0); text-transform:uppercase;
+  opacity:0; transition:opacity .4s;
+  text-shadow:0 0 20px rgba(100,180,255,0.8);
+}
+#phaseLabel.show { opacity:1; }
+
+/* Custom cursor */
+#cur { position:fixed; z-index:1000; pointer-events:none; }
+#cur-dot {
+  width:8px; height:8px; border-radius:50%;
+  background:rgba(180,215,255,1);
+  box-shadow:0 0 12px rgba(100,170,255,1), 0 0 30px rgba(70,130,255,0.6), 0 0 60px rgba(50,100,255,0.3);
+  transform:translate(-50%,-50%);
+  transition: width .12s, height .12s, box-shadow .2s;
+}
+#cur-ring {
+  position:absolute;
+  width:38px; height:38px; border-radius:50%;
+  border:1px solid rgba(120,180,255,0.35);
+  transform:translate(-50%,-50%);
+  transition: width .22s cubic-bezier(.25,.46,.45,.94), height .22s cubic-bezier(.25,.46,.45,.94), border-color .22s;
+  top:0; left:0;
+}
+#cur.clicking #cur-dot { width:14px; height:14px; }
+#cur.clicking #cur-ring { width:70px; height:70px; border-color:rgba(120,200,255,0.8); }
+#cur.fast #cur-ring { width:55px; height:55px; border-color:rgba(100,160,255,0.5); }
+#cur.charging #cur-dot { width:18px; height:18px; box-shadow:0 0 20px rgba(100,200,255,1), 0 0 50px rgba(70,150,255,0.8), 0 0 100px rgba(50,100,255,0.5); }
+#cur.charging #cur-ring { border-color:rgba(150,220,255,0.9); }
+#cur.exploding #cur-dot { width:24px; height:24px; box-shadow:0 0 30px rgba(180,230,255,1), 0 0 80px rgba(100,200,255,0.9), 0 0 150px rgba(60,120,255,0.7); }
+
+/* Loading */
+#loader {
+  position:fixed; inset:0; z-index:900;
+  background:#000;
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:32px;
+  transition: opacity .8s ease, visibility .8s ease;
+}
+#loader.gone { opacity:0; visibility:hidden; }
+.loader-logo { font-family:var(--display); font-size:11px; font-weight:700; letter-spacing:8px; color:rgba(255,255,255,0.15); text-transform:uppercase; }
+.loader-bar-wrap { width:200px; height:1px; background:rgba(255,255,255,0.06); position:relative; overflow:hidden; }
+.loader-bar { position:absolute; top:0; left:-100%; width:100%; height:100%; background:linear-gradient(90deg,transparent,rgba(100,170,255,0.8),transparent); animation:scanbar 1.4s cubic-bezier(.4,0,.2,1) forwards; }
+@keyframes scanbar { 0%{left:-100%} 100%{left:100%} }
+.loader-pct { font-family:var(--mono); font-size:10px; letter-spacing:3px; color:rgba(100,170,255,0.5); }
+
+/* Ambient */
+#ambience {
+  position:fixed; inset:0; z-index:3; pointer-events:none;
+  background:radial-gradient(ellipse 60% 50% at 50% 60%, rgba(30,80,180,0.06) 0%, transparent 70%);
+  animation:pulse-amb 6s ease-in-out infinite alternate;
+}
+@keyframes pulse-amb { from{opacity:.7} to{opacity:1.3} }
+
+/* Nav */
+#nav {
+  position:fixed; top:0; left:0; right:0; z-index:50;
+  display:flex; align-items:center; justify-content:space-between;
+  padding:22px 40px;
+  opacity:0; transform:translateY(-10px);
+  transition:opacity .8s .4s ease, transform .8s .4s ease;
+}
+#nav.visible { opacity:1; transform:translateY(0); }
+.nav-logo { font-family:var(--display); font-weight:800; font-size:15px; letter-spacing:5px; text-transform:uppercase; color:#fff; position:relative; }
+.nav-logo::after { content:'™'; font-size:8px; vertical-align:super; margin-left:2px; color:rgba(100,170,255,0.6); }
+.nav-status { font-family:var(--mono); font-size:10px; letter-spacing:2px; color:rgba(255,255,255,0.2); display:flex; gap:20px; align-items:center; }
+.nav-status .dot { width:5px; height:5px; border-radius:50%; background:rgba(80,200,120,0.8); box-shadow:0 0 8px rgba(80,200,120,0.6); display:inline-block; margin-right:6px; animation:blink 2s ease-in-out infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
+.nav-fps { font-family:var(--mono); font-size:10px; letter-spacing:2px; color:rgba(80,150,255,0.5); }
+
+/* Corner brackets */
+.bracket { position:fixed; z-index:40; pointer-events:none; width:28px; height:28px; opacity:0; transition:opacity 1s 1s ease; }
+.bracket.visible { opacity:.3; }
+.bracket.tl { top:14px; left:14px; border-top:1px solid #6aadff; border-left:1px solid #6aadff; }
+.bracket.tr { top:14px; right:14px; border-top:1px solid #6aadff; border-right:1px solid #6aadff; }
+.bracket.bl { bottom:14px; left:14px; border-bottom:1px solid #6aadff; border-left:1px solid #6aadff; }
+.bracket.br { bottom:14px; right:14px; border-bottom:1px solid #6aadff; border-right:1px solid #6aadff; }
+
+/* Hero */
+#hero {
+  position:fixed; z-index:40;
+  top:50%; left:50%; transform:translate(-50%,-50%);
+  text-align:center; pointer-events:none;
+  opacity:0; transition:opacity 1.2s .6s ease;
+}
+#hero.visible { opacity:1; }
+.hero-label { font-family:var(--mono); font-size:9px; letter-spacing:5px; color:rgba(100,170,255,0.45); text-transform:uppercase; margin-bottom:16px; }
+.hero-title { font-family:var(--display); font-weight:800; font-size:clamp(40px,6vw,80px); letter-spacing:-1px; line-height:1; background:linear-gradient(135deg,#fff 30%,rgba(130,190,255,0.9) 65%,rgba(80,140,255,0.7) 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text; margin-bottom:12px; }
+.hero-sub { font-family:var(--display); font-weight:300; font-size:13px; letter-spacing:2px; color:rgba(255,255,255,0.22); text-transform:uppercase; }
+
+/* Mode panel */
+#modes {
+  position:fixed; bottom:36px; left:50%; transform:translateX(-50%);
+  z-index:50;
+  display:flex; align-items:center; gap:2px;
+  background:rgba(8,12,22,0.7);
+  border:1px solid rgba(255,255,255,0.07);
+  border-radius:50px; padding:6px 8px;
+  backdrop-filter:blur(24px) saturate(1.5);
+  box-shadow:0 0 0 1px rgba(255,255,255,0.03), 0 20px 60px rgba(0,0,0,0.6), 0 0 40px rgba(50,100,200,0.08);
+  opacity:0; transform:translateX(-50%) translateY(12px);
+  transition:opacity .8s .8s ease, transform .8s .8s ease;
+}
+#modes.visible { opacity:1; transform:translateX(-50%) translateY(0); }
+.mbtn { position:relative; background:transparent; border:none; outline:none; cursor:none; padding:9px 22px; border-radius:40px; font-family:var(--display); font-weight:600; font-size:11px; letter-spacing:2.5px; text-transform:uppercase; color:rgba(255,255,255,0.3); transition:color .25s; }
+.mbtn::before { content:''; position:absolute; inset:0; border-radius:40px; background:linear-gradient(135deg,rgba(80,140,255,0.18),rgba(40,80,180,0.08)); opacity:0; transition:opacity .25s; }
+.mbtn:hover { color:rgba(255,255,255,0.65); }
+.mbtn:hover::before { opacity:.6; }
+.mbtn.active { color:#fff; }
+.mbtn.active::before { opacity:1; }
+.mbtn.active::after { content:''; position:absolute; inset:0; border-radius:40px; border:1px solid rgba(100,170,255,0.35); box-shadow:inset 0 0 12px rgba(80,140,255,0.12),0 0 20px rgba(80,140,255,0.15); }
+.mdivider { width:1px; height:18px; background:rgba(255,255,255,0.08); margin:0 2px; flex-shrink:0; }
+
+/* Info panel */
+#infopanel {
+  position:fixed; left:32px; top:50%; transform:translateY(-50%);
+  z-index:40; pointer-events:none;
+  display:flex; flex-direction:column; gap:20px;
+  opacity:0; transition:opacity 1s 1s ease;
+}
+#infopanel.visible { opacity:1; }
+.info-row { display:flex; flex-direction:column; gap:4px; }
+.info-label { font-family:var(--mono); font-size:8px; letter-spacing:3px; color:rgba(100,160,255,0.35); text-transform:uppercase; }
+.info-val { font-family:var(--mono); font-size:11px; letter-spacing:1.5px; color:rgba(255,255,255,0.25); }
+
+/* Scanlines */
+#scan {
+  position:fixed; inset:0; z-index:6; pointer-events:none;
+  background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,0,0,0.04) 3px,rgba(0,0,0,0.04) 4px);
+  opacity:.5;
+}
+#vig {
+  position:fixed; inset:0; z-index:5; pointer-events:none;
+  background:radial-gradient(ellipse 100% 100% at 50% 50%,transparent 45%,rgba(0,0,0,0.75) 100%);
+}
+
+.click-ripple {
+  position:fixed; border-radius:50%; pointer-events:none; z-index:50;
+  border:1px solid rgba(120,180,255,0.6);
+  transform:translate(-50%,-50%) scale(0);
+  animation:ripple-out .8s cubic-bezier(.2,.8,.3,1) forwards;
+}
+@keyframes ripple-out { 0%{width:0;height:0;opacity:.9} 100%{width:220px;height:220px;opacity:0} }
+
+/* Explosion shockwave DOM ring */
+.shockwave-ring {
+  position:fixed; border-radius:50%; pointer-events:none; z-index:50;
+  border:2px solid rgba(100,200,255,0.7);
+  transform:translate(-50%,-50%) scale(0);
+  box-shadow:0 0 20px rgba(80,160,255,0.5), inset 0 0 20px rgba(80,160,255,0.3);
+}
+
+@keyframes fadeUp { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+
+/* ── SFX Toggle ── */
+#sfxBtn {
+  position:fixed; right:28px; top:50%; transform:translateY(-50%);
+  z-index:55; pointer-events:all; cursor:none; user-select:none;
+  display:flex; flex-direction:column; align-items:center; gap:8px;
+  background:rgba(5,8,18,0.78); border:1px solid rgba(255,255,255,0.06);
+  border-radius:16px; padding:15px 13px 11px;
+  backdrop-filter:blur(24px) saturate(1.5);
+  box-shadow:0 0 0 1px rgba(255,255,255,0.02),0 18px 48px rgba(0,0,0,0.6);
+  opacity:0; transition:opacity 1s 1.2s ease, border-color .3s, box-shadow .3s;
+}
+#sfxBtn.show { opacity:1; }
+#sfxBtn:hover { border-color:rgba(80,160,255,0.28); box-shadow:0 0 0 1px rgba(80,160,255,0.06),0 0 28px rgba(80,160,255,0.1),0 18px 48px rgba(0,0,0,0.6); }
+.sfx-bars { display:flex; gap:2.5px; align-items:flex-end; height:18px; }
+.sfx-bar {
+  width:2.5px; border-radius:2px; transform-origin:bottom;
+  background:linear-gradient(to top,rgba(40,110,255,.85),rgba(100,190,255,1));
+  animation:sfxbar .95s ease-in-out infinite alternate;
+}
+.sfx-bar:nth-child(1){height:6px; animation-delay:0s;   animation-duration:.7s;}
+.sfx-bar:nth-child(2){height:14px;animation-delay:.13s; animation-duration:.95s;}
+.sfx-bar:nth-child(3){height:9px; animation-delay:.25s; animation-duration:.8s;}
+.sfx-bar:nth-child(4){height:17px;animation-delay:.07s; animation-duration:1.1s;}
+.sfx-bar:nth-child(5){height:7px; animation-delay:.19s; animation-duration:.78s;}
+@keyframes sfxbar{from{transform:scaleY(.18);opacity:.3}to{transform:scaleY(1);opacity:1}}
+.sfx-label{font-family:var(--mono);font-size:8px;letter-spacing:2.5px;color:rgba(255,255,255,.2);}
+#sfxBtn.off .sfx-bar{animation:none;transform:scaleY(.15);opacity:.12;background:rgba(255,255,255,.12);}
+#sfxBtn.off .sfx-label{color:rgba(255,255,255,.08);}
+#sfxBtn.charging-s .sfx-bar{background:linear-gradient(to top,rgba(100,50,220,.9),rgba(180,110,255,1));animation-duration:.5s!important;}
+#sfxBtn.exploding-s .sfx-bar{background:linear-gradient(to top,rgba(255,130,40,.9),rgba(255,220,80,1));animation-duration:.1s!important;}
+#sfxBtn.regen-s .sfx-bar{background:linear-gradient(to top,rgba(40,200,160,.9),rgba(100,255,200,1));}
+</style>
+</head>
+<body>
+
+<div id="loader">
+  <div class="loader-logo">Chromatic</div>
+  <div class="loader-bar-wrap"><div class="loader-bar"></div></div>
+  <div class="loader-pct" id="lpct">Initializing shaders...</div>
+</div>
+
+<canvas id="glCanvas"></canvas>
+<canvas id="fxCanvas"></canvas>
+<div id="sfxBtn">
+  <div class="sfx-bars"><div class="sfx-bar"></div><div class="sfx-bar"></div><div class="sfx-bar"></div><div class="sfx-bar"></div><div class="sfx-bar"></div></div>
+  <div class="sfx-label">SFX</div>
+</div>
+<div id="flashOverlay"></div>
+<div id="pressureRing"></div>
+<div id="phaseLabel"></div>
+
+<div id="ambience"></div>
+<div id="scan"></div>
+<div id="vig"></div>
+
+<div class="bracket tl"></div>
+<div class="bracket tr"></div>
+<div class="bracket bl"></div>
+<div class="bracket br"></div>
+
+<nav id="nav">
+  <div class="nav-logo">liquid simulation</div>
+  <div class="nav-status">
+    <span><span class="dot"></span>LIVE</span>
+    <span id="navMode">FLUID</span>
+  </div>
+  <div class="nav-fps" id="navFps">60 FPS</div>
+</nav>
+
+<div id="hero">
+  <div class="hero-label">Interactive Chrome Simulation</div>
+  <div class="hero-title">LIQUID<br>METAL</div>
+  <div class="hero-sub">Hold to overload — release to detonate</div>
+</div>
+
+<div id="infopanel">
+  <div class="info-row"><span class="info-label">Viscosity</span><span class="info-val" id="iVisc">0.82</span></div>
+  <div class="info-row"><span class="info-label">Tension</span><span class="info-val" id="iTens">0.64</span></div>
+  <div class="info-row"><span class="info-label">Blobs</span><span class="info-val">20</span></div>
+  <div class="info-row"><span class="info-label">Velocity</span><span class="info-val" id="iVel">0.000</span></div>
+  <div class="info-row"><span class="info-label">Pressure</span><span class="info-val" id="iPress">0.000</span></div>
+  <div class="info-row"><span class="info-label">Phase</span><span class="info-val" id="iPhase">STABLE</span></div>
+</div>
+
+<div id="modes">
+  <button class="mbtn active" data-mode="0">Fluid</button>
+  <button class="mbtn" data-mode="1">Magnetic</button>
+  <div class="mdivider"></div>
+  <button class="mbtn" data-mode="2">Repulse</button>
+  <button class="mbtn" data-mode="3">Vortex</button>
+  <div class="mdivider"></div>
+  <button class="mbtn" data-mode="4">Gravity</button>
+  <button class="mbtn" data-mode="5">Orbit</button>
+</div>
+
+<div id="cur">
+  <div id="cur-ring"></div>
+  <div id="cur-dot"></div>
+</div>
+
+<!-- Vertex Shader -->
+<script id="vert" type="x-glsl">
+attribute vec2 aPos;
+void main(){ gl_Position = vec4(aPos,0.,1.); }
+</script>
+
+<!-- Fragment Shader — enhanced with explosion states -->
+<script id="frag" type="x-glsl">
+precision highp float;
+
+uniform vec2  uRes;
+uniform float uTime;
+uniform vec2  uMouse;
+uniform vec2  uVel;
+uniform float uSpeed;
+uniform int   uMode;
+uniform float uClick;
+uniform vec2  uClickPos;
+uniform float uClickAge;
+
+// Explosion system uniforms
+uniform float uPressure;      // 0-1 buildup
+uniform float uExplosion;     // 0-1 explosion intensity (fades)
+uniform float uExplosionAge;  // seconds since explosion
+uniform float uRegenProgress; // 0-1 regen phase
+uniform vec2  uExplosionOrigin;
+uniform float uPhase;         // 0=stable 1=charging 2=exploded 3=regen
+
+// NEW: Material, Temperature, Draw
+uniform int   uMaterial;      // 0=Chrome 1=Gold 2=Obsidian 3=Plasma 4=Blood
+uniform float uTemperature;   // -1=cold, 0=neutral, 1=hot
+uniform float uDrawActive;    // 0-1 draw mode active
+uniform vec2  uDrawPath[32];  // draw path points
+uniform int   uDrawLen;       // number of draw points
+
+#define NB 20
+uniform vec2  uBlobs[NB];
+uniform float uBlobR[NB];
+
+/* ── Noise ── */
+float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5); }
+float noise(vec2 p){
+  vec2 i=floor(p), f=fract(p);
+  vec2 u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),
+             mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y);
+}
+float fbm(vec2 p){
+  float v=0.,a=.5; vec2 s=vec2(1.);
+  for(int i=0;i<5;i++){ v+=a*noise(p*s); s*=2.; a*=.5; }
+  return v;
+}
+
+/* ── Metaball ── */
+float meta(vec2 p, vec2 c, float r){
+  vec2 d=p-c;
+  float dd=dot(d,d)+.0005;
+  return r*r/dd;
+}
+
+/* ── Material BRDF — 5 materials ── */
+vec3 matBRDF(vec3 n, vec3 v, float depth, float t, float pressure, float explosion, int mat, float temp){
+  vec3 l0=normalize(vec3(.7,1.,.8));
+  vec3 l1=normalize(vec3(-.9,.5,.7));
+  vec3 l2=normalize(vec3(.1,-.7,.6));
+  vec3 l3=normalize(vec3(-.4,-.3,.9));
+  vec3 l4=normalize(vec3(.3,.8,-.2));
+
+  float d0=max(dot(n,l0),0.);
+  float d1=max(dot(n,l1),0.);
+  float d2=max(dot(n,l2),0.);
+  float s0=pow(max(dot(reflect(-l0,n),v),0.),200.);
+  float s1=pow(max(dot(reflect(-l1,n),v),0.),150.);
+  float s2=pow(max(dot(reflect(-l2,n),v),0.),280.);
+  float s3=pow(max(dot(reflect(-l3,n),v),0.),80.);
+  float s4=pow(max(dot(reflect(-l4,n),v),0.),60.);
+  float fr=pow(1.-max(dot(n,v),0.),4.);
+  float ey=.5+.5*n.y; float ex=.5+.5*n.x;
+
+  vec3 col=vec3(0.);
+
+  // ── CHROME (0) — cool silver blue
+  if(mat==0){
+    col+=vec3(.75,.85,1.)*d0*.45+vec3(.2,.38,.85)*d1*.3+vec3(.45,.6,.9)*d2*.15;
+    col+=vec3(1.)*s0*4.5+vec3(.8,.9,1.)*s1*2.5+vec3(1.)*s2*6.+vec3(.5,.7,1.)*s3*1.2+vec3(.6,.75,1.)*s4*.8;
+    col+=vec3(.3,.55,1.)*fr*1.8;
+    col+=mix(vec3(.01,.02,.06),vec3(.4,.58,.9),ey)*.3;
+    col+=mix(vec3(.01,.01,.04),vec3(.2,.4,.8),ex)*.15;
+    float holo=sin(n.x*(8.+pressure*12.)+t*(.5+pressure*4.))*sin(n.y*(6.+pressure*8.)-t*(.3+pressure*3.));
+    col.r+=holo*.12*(1.+pressure*3.); col.b-=holo*.08*(1.+pressure*3.); col.g+=abs(holo)*.06*(1.+pressure*3.);
+  }
+
+  // ── GOLD (1) — warm liquid gold
+  if(mat==1){
+    col+=vec3(1.,.78,.12)*d0*.5+vec3(.9,.6,.05)*d1*.3+vec3(.8,.55,.02)*d2*.18;
+    col+=vec3(1.,.95,.6)*s0*5.+vec3(1.,.9,.5)*s1*3.+vec3(1.,1.,.8)*s2*7.+vec3(.9,.7,.2)*s3*1.5+vec3(.85,.65,.1)*s4*1.;
+    col+=vec3(1.,.8,.2)*fr*2.2;
+    col+=mix(vec3(.04,.02,.0),vec3(.8,.55,.05),ey)*.35;
+    col+=mix(vec3(.03,.015,.0),vec3(.7,.45,.02),ex)*.2;
+    // Gold iridescence — subtle green-copper shift
+    float gHolo=sin(n.x*6.+t*.3)*sin(n.y*5.-t*.25);
+    col.g+=gHolo*.08; col.r+=abs(gHolo)*.05;
+  }
+
+  // ── OBSIDIAN (2) — dark volcanic glass, deep reflections
+  if(mat==2){
+    // Very dark base, only specular highlights visible
+    col+=vec3(.04,.04,.06)*d0*.3+vec3(.02,.02,.04)*d1*.2;
+    col+=vec3(.9,.92,1.)*s0*6.+vec3(.7,.75,.9)*s1*3.5+vec3(1.,1.,1.)*s2*8.+vec3(.4,.45,.6)*s3*2.+vec3(.3,.35,.5)*s4*1.5;
+    col+=vec3(.15,.18,.28)*fr*3.;
+    col+=mix(vec3(.0,.0,.01),vec3(.08,.1,.18),ey)*.4;
+    // Deep violet subsurface shimmer
+    float obsHolo=sin(n.x*10.+t*.4)*sin(n.y*8.-t*.35);
+    col+=vec3(.12,.05,.28)*abs(obsHolo)*.35;
+    col+=vec3(.05,.02,.15)*pressure*.8;
+  }
+
+  // ── PLASMA (3) — electric neon energy
+  if(mat==3){
+    col+=vec3(.1,.8,1.)*d0*.4+vec3(.8,.1,.9)*d1*.3+vec3(.05,.9,.8)*d2*.2;
+    col+=vec3(.5,1.,1.)*s0*4.+vec3(.9,.2,1.)*s1*3.+vec3(.3,1.,.9)*s2*5.+vec3(1.,.4,1.)*s3*2.+vec3(.2,.8,1.)*s4*1.5;
+    col+=vec3(.4,.8,1.)*fr*2.5;
+    col+=mix(vec3(.0,.02,.04),vec3(.05,.6,.8),ey)*.4;
+    // Electric arc flicker
+    float pHolo=sin(n.x*(12.+pressure*15.)+t*(2.+pressure*6.))*sin(n.y*(9.+pressure*10.)-t*(1.8+pressure*5.));
+    col+=vec3(.0,.8,1.)*max(pHolo,0.)*.5;
+    col+=vec3(.8,.1,1.)*max(-pHolo,0.)*.35;
+    col+=vec3(.1,.9,.8)*pressure*1.5;
+  }
+
+  // ── BLOOD (4) — dark crimson liquid metal
+  if(mat==4){
+    col+=vec3(.8,.05,.02)*d0*.45+vec3(.6,.02,.01)*d1*.3+vec3(.4,.01,.0)*d2*.15;
+    col+=vec3(1.,.4,.3)*s0*4.+vec3(.9,.3,.2)*s1*2.5+vec3(1.,.5,.4)*s2*5.5+vec3(.7,.1,.05)*s3*1.2+vec3(.6,.08,.04)*s4*.8;
+    col+=vec3(.9,.15,.08)*fr*1.8;
+    col+=mix(vec3(.02,.0,.0),vec3(.5,.04,.02),ey)*.35;
+    // Dark pulsing subsurface (veins)
+    float bHolo=sin(n.x*7.+t*.6+pressure*3.)*sin(n.y*5.-t*.5);
+    col+=vec3(.6,.0,.0)*abs(bHolo)*.2;
+    col+=vec3(.8,.02,.01)*pressure*1.2;
+  }
+
+  // ── Shared effects ──
+  col+=vec3(.2,.5,1.)*pressure*1.2;
+  col+=vec3(.8,.9,1.)*pressure*pressure*2.;
+  col+=vec3(.6,.8,1.)*explosion*3.;
+  col+=vec3(1.,1.,1.)*explosion*explosion*5.;
+  col*=1.+depth*.6;
+
+  // ── Temperature tint ──
+  if(temp>0.){
+    // Hot: shift toward orange-red, add heat shimmer glow
+    col=mix(col, col*vec3(1.4,.75,.35), temp*.45);
+    col+=vec3(.5,.1,.0)*temp*.3;
+  } else if(temp<0.){
+    // Cold: shift toward icy blue-white, crystalline
+    float c=-temp;
+    col=mix(col, col*vec3(.55,.8,1.3), c*.4);
+    col+=vec3(.05,.15,.35)*c*.4;
+  }
+
+  float scratch=noise(n.xy*80.+t*.02)*.04;
+  col+=vec3(scratch);
+  col+=vec3(noise(n.xy*180.+t*2.+pressure*5.)*.06)*pressure;
+  col=pow(max(col,vec3(0.)),.82*vec3(1.));
+  col=col/(col+.6);
+  return col;
+}
+
+void main(){
+  vec2 uv=gl_FragCoord.xy/uRes;
+  vec2 p=uv*2.-1.;
+  p.x*=uRes.x/uRes.y;
+
+  float t=uTime;
+  float pressure=uPressure;
+  float explosion=uExplosion;
+  float expAge=uExplosionAge;
+  float regen=uRegenProgress;
+  float phase=uPhase;
+  float temp=uTemperature;
+
+  // Temperature affects turbulence — hot = chaotic, cold = smooth+crystalline
+  float tempTurb = temp>0. ? temp*0.06 : 0.;
+  float tempSmooth = temp<0. ? (-temp)*0.5 : 1.0;
+
+  float turbScale=2.8+pressure*4.+explosion*8.+temp*1.5;
+  float turbSpeed=(.15+pressure*.4+explosion*.6)*(1.+temp*.4);
+  float turb=fbm(p*turbScale+t*turbSpeed)*(0.07+pressure*.12+explosion*.25+tempTurb);
+
+  float field=0.;
+  for(int i=0;i<NB;i++) field+=meta(p,uBlobs[i],uBlobR[i]);
+
+  field+=turb*tempSmooth;
+  field+=sin(p.x*3.1+t*.4)*sin(p.y*2.6-t*.35)*.028;
+  field+=sin(length(p-uMouse)*7.-t*1.8)*.018*(1.-smoothstep(0.,.8,length(p-uMouse)));
+
+  // Pressure trembling
+  if(pressure>.05){
+    float tremble=sin(p.x*14.+t*8.)*sin(p.y*11.-t*7.)*pressure*.04;
+    float tremble2=sin(length(p)*9.+t*6.)*pressure*.03;
+    field+=tremble+tremble2;
+  }
+
+  // Temperature: hot = surface boils, cold = crystalline ripples
+  if(temp>0.1){
+    float boil=sin(p.x*22.+t*6.+noise(p*8.)*3.)*sin(p.y*18.-t*5.)*temp*.035;
+    field+=boil;
+  }
+  if(temp<-0.1){
+    float cryst=sin(length(p)*18.-t*.8)*(-temp)*.025;
+    field+=cryst;
+  }
+
+  // Draw path field contribution
+  if(uDrawActive>0.1 && uDrawLen>0){
+    float drawPull=0.;
+    for(int k=0;k<32;k++){
+      if(k>=uDrawLen) break;
+      float dd=length(p-uDrawPath[k]);
+      drawPull+=0.012*uDrawActive/(dd*dd+0.004);
+    }
+    field+=min(drawPull,0.35);
+  }
+
+  // Shockwave ripples on click
+  float shock=0.;
+  if(uClick>.005){
+    float cd=length(p-uClickPos);
+    for(int k=0;k<3;k++){
+      float kf=float(k)*.35;
+      float phase2=cd*20.-uClickAge*9.+kf*3.;
+      float ring=sin(phase2)*exp(-cd*4.-uClickAge*2.5-kf)*uClick;
+      shock+=ring; field+=ring*1.4;
+    }
+  }
+
+  // Explosion shockwave
+  if(explosion>.01){
+    float od=length(p-uExplosionOrigin);
+    for(int k=0;k<5;k++){
+      float kf=float(k);
+      float ringRadius=expAge*(2.0+kf*.3);
+      float ringThick=.08+kf*.02;
+      float ringFade=exp(-abs(od-ringRadius)/ringThick)*exp(-expAge*(1.2+kf*.2))*explosion;
+      float ringOscil=sin(od*30.-expAge*15.)*ringFade;
+      field+=ringOscil*(1.4-kf*.2); shock+=ringOscil*.4;
+    }
+    float expTurb=fbm(p*8.+expAge*2.)*explosion*exp(-expAge*.8)*.35;
+    field+=expTurb;
+  }
+
+  float thr=1.0;
+  float aa=.035+explosion*.06;
+  float surface=smoothstep(thr-aa,thr+aa,field);
+
+  // ── Background
+  if(surface<.001){
+    float bg=.008+pow(length(p)*.4,2.)*.006;
+    // Background tinted by material
+    vec3 col;
+    if(uMaterial==1)      col=vec3(bg*.25,bg*.18,bg*.02); // gold bg
+    else if(uMaterial==2) col=vec3(bg*.06,bg*.06,bg*.1);  // obsidian bg
+    else if(uMaterial==3) col=vec3(bg*.04,bg*.22,bg*.28); // plasma bg
+    else if(uMaterial==4) col=vec3(bg*.22,bg*.02,bg*.01); // blood bg
+    else                  col=vec3(bg*.18,bg*.28,bg*.7);  // chrome bg
+
+    col+=vec3(.01,.02,.06)*fbm(p*.5+t*.05);
+    float refl=pow(max(1.-length(p-uMouse)*.8,0.),4.)*.03;
+    col+=vec3(.2,.4,.9)*refl;
+
+    // Temperature background tint
+    if(temp>0.) col+=vec3(.08,.02,.0)*temp;
+    if(temp<0.) col+=vec3(.0,.02,.06)*(-temp);
+
+    if(explosion>.01){
+      float od=length(p-uExplosionOrigin);
+      float bgFlash=exp(-od*1.5)*explosion*explosion*2.;
+      col+=vec3(.1,.25,.8)*bgFlash;
+      col+=vec3(.03,.08,.2)*explosion*fbm(p*3.+expAge*.5);
+    }
+    col+=vec3(.02,.06,.2)*pressure*pressure*.5;
+    col+=vec3(.01,.03,.12)*regen*.3;
+
+    // Draw path glow in background
+    if(uDrawActive>0.1 && uDrawLen>0){
+      for(int k=0;k<32;k++){
+        if(k>=uDrawLen) break;
+        float dd=length(p-uDrawPath[k]);
+        float dg=exp(-dd*12.)*uDrawActive*0.04;
+        col+=vec3(.15,.5,.9)*dg;
+      }
+    }
+
+    float sp=hash(floor(p*220.)+floor(t*.3));
+    col+=vec3(.6,.8,1.)*step(.997,sp)*(.4+.4*sin(t*4.+sp*20.));
+    gl_FragColor=vec4(col,1.); return;
+  }
+
+  // ── Normal estimation
+  float eps=.005;
+  float fx0=0.,fx1=0.,fy0=0.,fy1=0.;
+  for(int i=0;i<NB;i++){
+    fx1+=meta(p+vec2(eps,0.),uBlobs[i],uBlobR[i]);
+    fx0+=meta(p-vec2(eps,0.),uBlobs[i],uBlobR[i]);
+    fy1+=meta(p+vec2(0.,eps),uBlobs[i],uBlobR[i]);
+    fy0+=meta(p-vec2(0.,eps),uBlobs[i],uBlobR[i]);
+  }
+  vec2 grad=vec2(fx1-fx0,fy1-fy0)/(2.*eps);
+  float nt2=fbm(p*4.+t*.2)-.5;
+  float normalWarp=.08+pressure*.25+explosion*.15;
+  grad+=vec2(nt2*normalWarp);
+  if(explosion>.05){ float expNorm=fbm(p*12.+expAge*3.)-.5; grad+=vec2(expNorm*explosion*.4); }
+
+  vec3 norm=normalize(vec3(-grad*3.5,1.));
+  vec3 view=normalize(vec3(0.,0.,1.));
+  float depth=clamp((field-thr)/thr,0.,1.);
+
+  vec3 col=matBRDF(norm,view,depth,t,pressure,explosion,uMaterial,temp);
+
+  col+=vec3(.15,.4,1.)*shock*.5*surface;
+
+  float caust=pow(fbm(p*6.-t*.3)*.9,3.)*.3;
+  col+=vec3(.6,.8,1.)*caust*surface;
+
+  if(pressure>.05){
+    float pressDist=length(p)*pressure*.5;
+    col+=vec3(.4,.7,1.)*pressure*.4*exp(-pressDist*2.);
+    float pulseRing=sin(length(p)*12.-t*5.)*pressure*.12;
+    col+=vec3(.2,.6,1.)*max(pulseRing,0.);
+  }
+
+  if(regen>.05){
+    float regenGlow=sin(t*3.)*regen*.08+regen*.12;
+    col+=vec3(.1,.35,.9)*regenGlow;
+    float mergeRipple=sin(length(p)*15.-t*4.)*regen*.06*exp(-length(p)*.8);
+    col+=vec3(.2,.5,1.)*max(mergeRipple,0.);
+  }
+
+  // Draw path surface glow
+  if(uDrawActive>0.1 && uDrawLen>0){
+    for(int k=0;k<32;k++){
+      if(k>=uDrawLen) break;
+      float dd=length(p-uDrawPath[k]);
+      float dg=exp(-dd*8.)*uDrawActive*0.12;
+      col+=vec3(.2,.7,1.)*dg;
+    }
+  }
+
+  float edgeFac=1.-smoothstep(.0,.08,abs(field-thr));
+  float sparkle=pow(hash(floor(p*300.+t*.5)),50.)*.8;
+  col+=vec3(1.)*sparkle*(1.+pressure*3.+explosion*4.)*edgeFac;
+
+  float lum=dot(col,vec3(.299,.587,.114));
+  col+=vec3(.3,.55,1.)*max(lum-1.5,0.)*2.;
+
+  vec3 bg2=vec3(.003,.005,.014);
+  gl_FragColor=vec4(mix(bg2,col,surface),1.);
+}
+
+</script>
+
+<script>
+// ════════════════════════════════════════
+// WebGL setup
+// ════════════════════════════════════════
+const glC = document.getElementById('glCanvas');
+const gl  = glC.getContext('webgl', {antialias:true, alpha:false, powerPreference:'high-performance'});
+
+function mkShader(type, src){
+  const s=gl.createShader(type);
+  gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog=gl.createProgram();
+gl.attachShader(prog, mkShader(gl.VERTEX_SHADER,   document.getElementById('vert').textContent));
+gl.attachShader(prog, mkShader(gl.FRAGMENT_SHADER, document.getElementById('frag').textContent));
+gl.linkProgram(prog); gl.useProgram(prog);
+
+const quadBuf=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const posLoc=gl.getAttribLocation(prog,'aPos');
+gl.enableVertexAttribArray(posLoc);
+gl.vertexAttribPointer(posLoc,2,gl.FLOAT,false,0,0);
+
+const U={
+  res:            gl.getUniformLocation(prog,'uRes'),
+  time:           gl.getUniformLocation(prog,'uTime'),
+  mouse:          gl.getUniformLocation(prog,'uMouse'),
+  vel:            gl.getUniformLocation(prog,'uVel'),
+  speed:          gl.getUniformLocation(prog,'uSpeed'),
+  mode:           gl.getUniformLocation(prog,'uMode'),
+  click:          gl.getUniformLocation(prog,'uClick'),
+  clickPos:       gl.getUniformLocation(prog,'uClickPos'),
+  clickAge:       gl.getUniformLocation(prog,'uClickAge'),
+  pressure:       gl.getUniformLocation(prog,'uPressure'),
+  explosion:      gl.getUniformLocation(prog,'uExplosion'),
+  explosionAge:   gl.getUniformLocation(prog,'uExplosionAge'),
+  regenProgress:  gl.getUniformLocation(prog,'uRegenProgress'),
+  explosionOrigin:gl.getUniformLocation(prog,'uExplosionOrigin'),
+  phase:          gl.getUniformLocation(prog,'uPhase'),
+  blobs:          gl.getUniformLocation(prog,'uBlobs'),
+  blobR:          gl.getUniformLocation(prog,'uBlobR'),
+  // NEW
+  material:       gl.getUniformLocation(prog,'uMaterial'),
+  temperature:    gl.getUniformLocation(prog,'uTemperature'),
+  drawActive:     gl.getUniformLocation(prog,'uDrawActive'),
+  drawPath:       gl.getUniformLocation(prog,'uDrawPath'),
+  drawLen:        gl.getUniformLocation(prog,'uDrawLen'),
+};
+
+// ════════════════════════════════════════
+// FX canvas
+// ════════════════════════════════════════
+const fxC  = document.getElementById('fxCanvas');
+const ctx2  = fxC.getContext('2d');
+
+// ════════════════════════════════════════
+// Core State
+// ════════════════════════════════════════
+const NB=20;
+let W,H,AR;
+let blobs=[],targets=[],vels=[],radii=[];
+let mouse=[0,0], mVel=[0,0], mSpeed=0;
+let mode=0;
+let clickStr=0, clickPos=[0,0], clickAge=0;
+let t0=performance.now(), lastT=performance.now();
+let frame=0, fpsSmooth=60;
+let simRunning=false;
+
+// ════════════════════════════════════════
+// EXPLOSION SYSTEM STATE
+// ════════════════════════════════════════
+// Phases: 0=STABLE, 1=CHARGING, 2=EXPLODED, 3=REGEN
+let expPhase = 0;
+
+// Charging
+let isHolding = false;
+let holdStartTime = 0;
+let pressure = 0;           // 0-1
+let CHARGE_TIME = 2.8;      // seconds to max charge
+let originalPositions = []; // saved blob positions before explosion
+let holdMousePos = [0,0];   // where mouse was when holding started
+
+// Explosion
+let explosionStr = 0;       // 0-1, fades over time
+let explosionAge = 0;
+let explosionOrigin = [0,0];
+let EXPLOSION_FADE = 3.5;   // seconds
+
+// Fragment velocities (separate from regular vels during explosion)
+let fragVels = [];
+let fragSpins = [];         // individual rotation/wobble per fragment
+let fragPhases = [];        // wobble phase offset
+
+// Regen
+let regenDelay = 2.2;       // seconds after explosion before regen starts
+let regenProgress = 0;      // 0-1
+let REGEN_TIME = 5.0;       // total regen duration
+let regenTimer = 0;
+let regenTargets = [];      // where each blob wants to go (its original position)
+
+// Helpers
+function lerp(a,b,t){ return a+(b-a)*t; }
+function rnd(a,b){ return a+Math.random()*(b-a); }
+function easeOutCubic(t){ return 1-Math.pow(1-t,3); }
+function easeInOutSine(t){ return -(Math.cos(Math.PI*t)-1)/2; }
+function clamp01(v){ return Math.max(0,Math.min(1,v)); }
+
+// ════════════════════════════════════════
+// FEATURE STATE
+// ════════════════════════════════════════
+
+// — Material (Feature 8) —
+const MATERIALS = [
+  { name:'CHROME',   bg:'rgba(30,60,140,0.15)',  accent:'#6aadff' },
+  { name:'GOLD',     bg:'rgba(120,80,0,0.18)',   accent:'#ffcc44' },
+  { name:'OBSIDIAN', bg:'rgba(8,5,20,0.25)',     accent:'#9966ff' },
+  { name:'PLASMA',   bg:'rgba(0,60,80,0.2)',     accent:'#00ffee' },
+  { name:'BLOOD',    bg:'rgba(80,5,5,0.2)',      accent:'#ff2222' },
+];
+let currentMaterial = 0;
+
+// — Temperature (Feature 12) —
+// -1=freezing cold  0=neutral  +1=scorching hot
+let temperature = 0;      // current value (animated)
+let tempTarget  = 0;      // target value
+const TEMP_STEP = 0.015;  // per frame lerp rate
+// Temperature affects physics: hot=faster/looser, cold=slower/stiffer
+function tempPhysicsScale(){
+  // hot: blobs move faster, surface tension lower
+  // cold: blobs sluggish, surface tension higher
+  return { speedMult: 1 + temperature*0.55, dampMult: 1 - temperature*0.18 };
+}
+
+// — Draw Mode (Feature 2) —
+let drawModeActive = false;
+let drawPath = [];         // array of GL-space [x,y] points
+let drawActive = 0;        // 0-1 fade
+const DRAW_MAX_PTS = 32;   // matches shader #define
+const DRAW_DECAY = 0.012;  // path fade per frame
+let drawPathGLFlat = new Float32Array(64); // flat for gl.uniform2fv
+
+// — Shake (Feature 3) —
+let lastAccel = {x:0, y:0, z:0};
+let shakeBuffer = [];
+const SHAKE_THRESHOLD = 18;
+const SHAKE_WINDOW = 400; // ms
+
+function resize(){
+  W=glC.width=fxC.width=window.innerWidth;
+  H=glC.height=fxC.height=window.innerHeight;
+  AR=W/H;
+  gl.viewport(0,0,W,H);
+}
+resize();
+window.addEventListener('resize',resize);
+
+// Init blobs in ring
+for(let i=0;i<NB;i++){
+  const a=(i/NB)*Math.PI*2;
+  const r=.2+Math.random()*.25;
+  blobs.push([(Math.cos(a)*r+(.5-Math.random())*.1)*AR*.6, Math.sin(a)*r*(.5+Math.random()*.3)]);
+  targets.push([0,0]);
+  vels.push([0,0]);
+  radii.push(.16+Math.random()*.18);
+  fragVels.push([0,0]);
+  fragSpins.push((Math.random()-.5)*2);
+  fragPhases.push(Math.random()*Math.PI*2);
+  originalPositions.push([blobs[i][0], blobs[i][1]]);
+}
+
+// Particles
+const NPAR=80;
+let particles=[];
+for(let i=0;i<NPAR;i++) particles.push({
+  x:Math.random(), y:Math.random(),
+  vx:(Math.random()-.5)*.0002, vy:(Math.random()-.5)*.0002,
+  r:Math.random()*.0012+.0003,
+  a:Math.random()*.5+.1,
+  phase:Math.random()*Math.PI*2,
+  freq:.3+Math.random()*.5,
+});
+
+// ════════════════════════════════════════
+// DOM elements
+// ════════════════════════════════════════
+const cur        = document.getElementById('cur');
+const pressRing  = document.getElementById('pressureRing');
+const flashEl    = document.getElementById('flashOverlay');
+const phaseLabel = document.getElementById('phaseLabel');
+
+let curX=W/2, curY=H/2, curTX=W/2, curTY=H/2;
+
+// ════════════════════════════════════════
+// Phase label helper
+// ════════════════════════════════════════
+let phaseLabelTimeout = null;
+function showPhaseLabel(txt, duration=1800){
+  phaseLabel.textContent = txt;
+  phaseLabel.classList.add('show');
+  clearTimeout(phaseLabelTimeout);
+  phaseLabelTimeout = setTimeout(()=>phaseLabel.classList.remove('show'), duration);
+}
+
+// ════════════════════════════════════════
+// EXPLOSION TRIGGER
+// ════════════════════════════════════════
+function triggerExplosion(){
+  if(expPhase === 2) return; // already exploding
+
+  expPhase = 2;
+  explosionStr = Math.max(0.3 + pressure * 0.7, 0.4); // scale with charge
+  explosionAge = 0;
+  explosionOrigin = [...mouse];
+  regenTimer = 0;
+  regenProgress = 0;
+
+  // Save pre-explosion positions as regen targets
+  regenTargets = blobs.map(b=>[...b]);
+
+  // Compute explosion velocities — radially outward from explosion origin, randomized
+  const strength = 2.5 + pressure * 5.0; // more charge = more violent
+  for(let i=0;i<NB;i++){
+    const dx = blobs[i][0] - explosionOrigin[0];
+    const dy = blobs[i][1] - explosionOrigin[1];
+    const dist = Math.hypot(dx,dy) + 0.01;
+    const angle = Math.atan2(dy,dx) + (Math.random()-.5)*1.2; // randomize direction
+    const spd = strength * (0.6 + Math.random()*0.8) / (dist*0.5+0.4);
+    fragVels[i][0] = Math.cos(angle) * spd;
+    fragVels[i][1] = Math.sin(angle) * spd;
+    // Clear regular velocity
+    vels[i][0] = fragVels[i][0]*0.5;
+    vels[i][1] = fragVels[i][1]*0.5;
+    // New random spin
+    fragSpins[i] = (Math.random()-.5)*8;
+  }
+
+  // DOM flash
+  flashEl.style.transition = 'none';
+  flashEl.style.opacity = String(Math.min(0.4 + pressure * 0.55, 0.95));
+  requestAnimationFrame(()=>{
+    flashEl.style.transition = 'opacity 1.4s ease-out';
+    flashEl.style.opacity = '0';
+  });
+
+  // DOM shockwave rings
+  for(let k=0;k<5;k++){
+    const sw = document.createElement('div');
+    sw.className='shockwave-ring';
+    const cx = (explosionOrigin[0]/AR + 1)/2 * W;
+    const cy = (-explosionOrigin[1] + 1)/2 * H;
+    sw.style.left = cx+'px';
+    sw.style.top  = cy+'px';
+    document.body.appendChild(sw);
+    const delay = k * 90;
+    const maxSize = 400 + k*180 + pressure*300;
+    const dur = 1200 + k*200;
+    setTimeout(()=>{
+      sw.style.transition = `width ${dur}ms cubic-bezier(.2,.8,.2,1), height ${dur}ms cubic-bezier(.2,.8,.2,1), opacity ${dur}ms ease-out`;
+      sw.style.width  = maxSize+'px';
+      sw.style.height = maxSize+'px';
+      sw.style.opacity= '0';
+    }, delay);
+    setTimeout(()=>sw.remove(), delay+dur+100);
+  }
+
+  // Cursor
+  cur.classList.add('exploding');
+  setTimeout(()=>cur.classList.remove('exploding'), 500);
+
+  // Audio
+  SFX.boom(pressure, (explosionOrigin[0]/AR+1)*0.5);
+
+  showPhaseLabel('⚡ CRITICAL OVERLOAD', 1200);
+  document.getElementById('iPhase').textContent = 'EXPLODED';
+
+  pressure = 0;
+}
+
+// ════════════════════════════════════════
+// Mouse / Touch input
+// ════════════════════════════════════════
+function toGL(x,y){ return [(x/W*2-1)*AR, -(y/H*2-1)]; }
+
+document.addEventListener('mousemove',e=>{
+  curTX=e.clientX; curTY=e.clientY;
+  const gp=toGL(e.clientX,e.clientY);
+  mVel=[gp[0]-mouse[0], gp[1]-mouse[1]];
+  mSpeed=Math.hypot(mVel[0],mVel[1]);
+  mouse=gp;
+  document.getElementById('iVel').textContent=mSpeed.toFixed(3);
+  // Live liquid flow sound
+  if(simRunning) SFX.flow(mSpeed, e.clientX/W);
+});
+
+document.addEventListener('mouseleave',()=>SFX.flowFade());
+
+document.addEventListener('mousedown',e=>{
+  if(e.target.closest('#modes')||e.target.closest('#sfxBtn')) return;
+  SFX.unlock();
+  SFX.touch(e.clientX/W, e.clientY/H);
+  isHolding = true;
+  holdStartTime = performance.now()/1000;
+  holdMousePos = [...mouse];
+  expPhase = Math.max(expPhase, 1);
+  if(expPhase!==2 && expPhase!==3){ expPhase=1; SFX.chargeBegin(e.clientX/W); }
+  cur.classList.add('charging');
+});
+
+document.addEventListener('mouseup',e=>{
+  if(!isHolding) return;
+  isHolding = false;
+  cur.classList.remove('charging');
+  SFX.chargeEnd();
+
+  if(expPhase===1){
+    if(pressure > 0.08){
+      triggerExplosion();
+    } else {
+      clickPos=toGL(e.clientX,e.clientY);
+      clickStr=1.; clickAge=0.;
+      const rip=document.createElement('div');
+      rip.className='click-ripple';
+      rip.style.left=e.clientX+'px'; rip.style.top=e.clientY+'px';
+      document.body.appendChild(rip);
+      setTimeout(()=>rip.remove(),900);
+      expPhase=0; pressure=0;
+    }
+  }
+  pressure=0;
+});
+
+document.addEventListener('touchstart',e=>{
+  const t2=e.touches[0];
+  SFX.unlock(); SFX.touch(t2.clientX/W, t2.clientY/H);
+  clickPos=toGL(t2.clientX,t2.clientY);
+  isHolding=true; holdStartTime=performance.now()/1000;
+  holdMousePos=[...mouse];
+  if(expPhase!==2&&expPhase!==3){ expPhase=1; SFX.chargeBegin(t2.clientX/W); }
+},{passive:true});
+
+document.addEventListener('touchend',e=>{
+  SFX.chargeEnd();
+  isHolding=false;
+  if(expPhase===1&&pressure>0.08) triggerExplosion();
+  else { expPhase=0; pressure=0; }
+},{passive:true});
+
+document.addEventListener('touchmove',e=>{
+  e.preventDefault();
+  const t2=e.touches[0];
+  const gp=toGL(t2.clientX,t2.clientY);
+  mVel=[gp[0]-mouse[0],gp[1]-mouse[1]];
+  mSpeed=Math.hypot(mVel[0],mVel[1]);
+  mouse=gp;
+  SFX.flow(mSpeed, t2.clientX/W);
+},{passive:false});
+
+const modeNames=['FLUID','MAGNETIC','REPULSE','VORTEX','GRAVITY','ORBIT'];
+document.querySelectorAll('.mbtn').forEach(b=>{
+  b.addEventListener('click',e=>{
+    e.stopPropagation();
+    document.querySelectorAll('.mbtn').forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+    mode=parseInt(b.dataset.mode);
+    document.getElementById('navMode').textContent=modeNames[mode];
+    document.getElementById('iVisc').textContent=(.6+mode*.06).toFixed(2);
+    document.getElementById('iTens').textContent=(.4+mode*.04).toFixed(2);
+  });
+});
+
+// ════════════════════════════════════════
+// FX Canvas Draw
+// ════════════════════════════════════════
+function drawFX(t){
+  ctx2.clearRect(0,0,W,H);
+
+  // Grid (subtler during explosion)
+  const gridAlpha = expPhase===2 ? 0.01 : 0.04;
+  ctx2.save();
+  ctx2.strokeStyle=`rgba(60,110,200,${gridAlpha})`;
+  ctx2.lineWidth=.5;
+  const gSize=80;
+  for(let x=0;x<W;x+=gSize){
+    ctx2.beginPath(); ctx2.moveTo(x,0); ctx2.lineTo(x,H); ctx2.stroke();
+  }
+  for(let y=0;y<H;y+=gSize){
+    ctx2.beginPath(); ctx2.moveTo(0,y); ctx2.lineTo(W,y); ctx2.stroke();
+  }
+  ctx2.restore();
+
+  // Pressure ring indicator around cursor
+  if(expPhase===1 && pressure>0.05){
+    const cx = curX, cy = curY;
+    const ringSize = 50 + pressure*120;
+    const pulseAmt = Math.sin(t*(4+pressure*8))*pressure*15;
+    ctx2.save();
+    ctx2.beginPath();
+    ctx2.arc(cx,cy,ringSize+pulseAmt,0,Math.PI*2);
+    const grad = ctx2.createRadialGradient(cx,cy,ringSize*0.8+pulseAmt,cx,cy,ringSize*1.2+pulseAmt);
+    grad.addColorStop(0,`rgba(100,200,255,${pressure*0.6})`);
+    grad.addColorStop(1,'rgba(0,0,0,0)');
+    ctx2.strokeStyle=`rgba(80,180,255,${pressure*0.7})`;
+    ctx2.lineWidth=1+pressure*2;
+    ctx2.stroke();
+    // Inner glow
+    ctx2.beginPath();
+    ctx2.arc(cx,cy,ringSize*0.5+pulseAmt*0.5,0,Math.PI*2);
+    ctx2.strokeStyle=`rgba(150,220,255,${pressure*0.4})`;
+    ctx2.lineWidth=pressure*1.5;
+    ctx2.stroke();
+    ctx2.restore();
+
+    // Energy arc lines radiating from cursor
+    if(pressure>0.3){
+      const numArcs=Math.floor(pressure*12);
+      for(let k=0;k<numArcs;k++){
+        const angle=(k/numArcs)*Math.PI*2 + t*2;
+        const len=ringSize*(0.4+Math.random()*0.6)*pressure;
+        ctx2.save();
+        ctx2.strokeStyle=`rgba(120,200,255,${pressure*0.3*Math.random()})`;
+        ctx2.lineWidth=0.5;
+        ctx2.beginPath();
+        ctx2.moveTo(cx+Math.cos(angle)*ringSize*0.3, cy+Math.sin(angle)*ringSize*0.3);
+        ctx2.lineTo(cx+Math.cos(angle+.15)*len, cy+Math.sin(angle+.15)*len);
+        ctx2.stroke();
+        ctx2.restore();
+      }
+    }
+  }
+
+  // Particles
+  for(let p of particles){
+    let extraVx=0, extraVy=0;
+
+    // Particles blast outward during explosion
+    if(expPhase===2 && explosionStr>0.1){
+      const ox = p.x - 0.5, oy = p.y - 0.5;
+      const od = Math.hypot(ox,oy)+.001;
+      const blast = explosionStr * 0.004 * Math.exp(-explosionAge*0.8);
+      extraVx = (ox/od)*blast;
+      extraVy = (oy/od)*blast;
+    }
+
+    p.x+=p.vx+extraVx; p.y+=p.vy+extraVy;
+    if(p.x<0)p.x=1; if(p.x>1)p.x=0;
+    if(p.y<0)p.y=1; if(p.y>1)p.y=0;
+
+    const px=p.x*W, py=p.y*H;
+    const flicker=.5+.5*Math.sin(t*p.freq+p.phase);
+    // More flicker under pressure
+    const flickerScale = 1 + pressure*2 + explosionStr;
+    const alpha=p.a*flicker*.4*flickerScale;
+    const radius=p.r*Math.min(W,H)*(1+flicker*.3);
+
+    const g=ctx2.createRadialGradient(px,py,0,px,py,radius*8);
+    g.addColorStop(0,`rgba(140,190,255,${alpha})`);
+    g.addColorStop(1,'rgba(0,0,0,0)');
+    ctx2.beginPath();
+    ctx2.arc(px,py,radius*8,0,Math.PI*2);
+    ctx2.fillStyle=g; ctx2.fill();
+  }
+
+  // Regen glow trails — draw connection lines between nearby blobs during regen
+  if(expPhase===3 && regenProgress>0.1){
+    const connectDist = 0.6 + regenProgress*0.8;
+    for(let i=0;i<NB;i++){
+      for(let j=i+1;j<NB;j++){
+        const dx=blobs[i][0]-blobs[j][0], dy=blobs[i][1]-blobs[j][1];
+        const dist=Math.hypot(dx,dy);
+        if(dist<connectDist){
+          const alpha=(1-dist/connectDist)*regenProgress*0.15;
+          const x1=(blobs[i][0]/AR+1)/2*W;
+          const y1=(-blobs[i][1]+1)/2*H;
+          const x2=(blobs[j][0]/AR+1)/2*W;
+          const y2=(-blobs[j][1]+1)/2*H;
+          ctx2.save();
+          ctx2.strokeStyle=`rgba(80,160,255,${alpha})`;
+          ctx2.lineWidth=0.5+regenProgress;
+          ctx2.beginPath(); ctx2.moveTo(x1,y1); ctx2.lineTo(x2,y2); ctx2.stroke();
+          ctx2.restore();
+        }
+      }
+    }
+  }
+}
+
+// ════════════════════════════════════════
+// Physics helpers
+// ════════════════════════════════════════
+let retargetTimer=0;
+
+function physics(dt, t){
+  // ── PHASE 1: CHARGING ──
+  if(expPhase===1 && isHolding){
+    const holdDur = t - holdStartTime;
+    pressure = clamp01(holdDur / CHARGE_TIME);
+
+    // Auto-explode at max charge
+    if(pressure >= 1.0){
+      triggerExplosion();
+      return;
+    }
+
+    // Update pressure UI
+    document.getElementById('iPress').textContent = pressure.toFixed(3);
+    document.getElementById('iPhase').textContent = 'CHARGING';
+    if(frame%8===0) document.getElementById('iTens').textContent=(0.64 - pressure*0.5).toFixed(3);
+    SFX.chargeTick(pressure);
+
+    // During charging: compress blobs toward a center point, add trembling
+    const chargeCenter = holdMousePos;
+    for(let i=0;i<NB;i++){
+      const dx = chargeCenter[0]-blobs[i][0];
+      const dy = chargeCenter[1]-blobs[i][1];
+      const dist = Math.hypot(dx,dy)+0.001;
+
+      // Inward compression force (increases with pressure)
+      const compForce = pressure * 2.5;
+      let tx = blobs[i][0] + dx*compForce*0.08;
+      let ty = blobs[i][1] + dy*compForce*0.08;
+
+      // Trembling: surface instability (more chaotic as pressure rises)
+      const tremble = pressure * 0.12;
+      tx += Math.sin(t*8+i*1.3)*tremble;
+      ty += Math.cos(t*7+i*1.7)*tremble;
+
+      // High frequency vibration at high pressure
+      if(pressure>0.5){
+        tx += Math.sin(t*22+i*2.1)*(pressure-0.5)*0.08;
+        ty += Math.cos(t*19+i*2.7)*(pressure-0.5)*0.08;
+      }
+
+      // Push back if too compressed
+      if(dist<0.08*AR){
+        const repel=0.08/(dist+0.001);
+        tx -= dx*repel*0.3;
+        ty -= dy*repel*0.3;
+      }
+
+      // Normal damping but looser
+      const damp=0.14+pressure*0.05;
+      vels[i][0]=lerp(vels[i][0],(tx-blobs[i][0])*5.,.12);
+      vels[i][1]=lerp(vels[i][1],(ty-blobs[i][1])*5.,.12);
+      blobs[i][0]+=vels[i][0]*dt*1.4;
+      blobs[i][1]+=vels[i][1]*dt*1.4;
+      blobs[i][0]=Math.max(-AR*1.05,Math.min(AR*1.05,blobs[i][0]));
+      blobs[i][1]=Math.max(-1.08,Math.min(1.08,blobs[i][1]));
+    }
+    return; // skip normal physics during charging
+  }
+
+  // ── PHASE 2: EXPLODED ──
+  if(expPhase===2){
+    explosionAge+=dt;
+    explosionStr = Math.max(0, explosionStr - dt/EXPLOSION_FADE);
+
+    // Fragment drift physics — NO center attraction, high freedom
+    const airDrag = 0.96 - explosionAge*0.015; // drag increases as time passes
+    const dampFactor = Math.max(0.88, Math.min(0.98, airDrag));
+
+    for(let i=0;i<NB;i++){
+      // Organic wobble per fragment
+      const wobble = fragSpins[i] * Math.sin(t*3+fragPhases[i]) * 0.002 * Math.exp(-explosionAge*0.3);
+      fragVels[i][0] += wobble;
+      fragVels[i][1] += wobble*0.7;
+
+      // Fragment-fragment very slight repulsion (prevent stacking)
+      for(let j=0;j<NB;j++){
+        if(i===j) continue;
+        const fdx=blobs[i][0]-blobs[j][0], fdy=blobs[i][1]-blobs[j][1];
+        const fd=Math.hypot(fdx,fdy)+0.001;
+        if(fd<0.25){
+          const rep=0.0015/(fd*fd);
+          fragVels[i][0]+=fdx/fd*rep;
+          fragVels[i][1]+=fdy/fd*rep;
+        }
+      }
+
+      // Apply velocity with air drag
+      fragVels[i][0]*=dampFactor;
+      fragVels[i][1]*=dampFactor;
+      blobs[i][0]+=fragVels[i][0]*dt;
+      blobs[i][1]+=fragVels[i][1]*dt;
+
+      // Soft edge bouncing
+      const edgeB=AR*1.05;
+      if(blobs[i][0]<-edgeB){ blobs[i][0]=-edgeB; fragVels[i][0]*=-0.4; }
+      if(blobs[i][0]>edgeB){  blobs[i][0]=edgeB;  fragVels[i][0]*=-0.4; }
+      if(blobs[i][1]<-1.08){  blobs[i][1]=-1.08;  fragVels[i][1]*=-0.4; }
+      if(blobs[i][1]>1.08){   blobs[i][1]=1.08;   fragVels[i][1]*=-0.4; }
+    }
+
+    // Transition to regen after delay
+    if(explosionAge > regenDelay){
+      expPhase=3;
+      regenTimer=0;
+      regenProgress=0;
+      // Define final regen targets as a reformed cluster (original positions relative to center)
+      const cx=0, cy=0;
+      for(let i=0;i<NB;i++){
+        const a=(i/NB)*Math.PI*2;
+        const r=0.2+Math.random()*0.25;
+        regenTargets[i]=[
+          (Math.cos(a)*r+(.5-Math.random())*.1)*AR*.6,
+          Math.sin(a)*r*(.5+Math.random()*.3)
+        ];
+      }
+      // Save snapshot of where fragments currently are for interpolation
+      for(let i=0;i<NB;i++){
+        originalPositions[i]=[blobs[i][0],blobs[i][1]];
+      }
+      showPhaseLabel('◈ REGENERATING', 3000);
+      document.getElementById('iPhase').textContent='REGEN';
+      SFX.regenBegin();
+    }
+
+    document.getElementById('iPress').textContent=explosionStr.toFixed(3);
+    document.getElementById('iPhase').textContent='EXPLODED';
+    return;
+  }
+
+  // ── PHASE 3: REGEN ──
+  if(expPhase===3){
+    regenTimer+=dt;
+    regenProgress=clamp01(regenTimer/REGEN_TIME);
+    explosionAge+=dt; // keep incrementing for shader
+    explosionStr=Math.max(0,explosionStr-dt/EXPLOSION_FADE);
+
+    // Eased regen progress (slow start, accelerates mid, slows at end)
+    const easedRegen=easeInOutSine(regenProgress);
+
+    // Fragment attraction grows as regen proceeds
+    const attractionForce = easedRegen * 4.0;
+    const surfaceTension  = easedRegen * 0.6;
+
+    for(let i=0;i<NB;i++){
+      // Interpolate toward regen target
+      const tx=regenTargets[i][0];
+      const ty=regenTargets[i][1];
+      const dx=tx-blobs[i][0], dy=ty-blobs[i][1];
+      const dist=Math.hypot(dx,dy)+0.001;
+
+      // Pull force increases over time
+      const pull=attractionForce*(0.03+regenProgress*0.08);
+      fragVels[i][0]+= dx*pull*dt;
+      fragVels[i][1]+= dy*pull*dt;
+
+      // Organic wobble during drift (decreases as they settle)
+      const wobble = (1-regenProgress)*0.003;
+      fragVels[i][0]+=Math.sin(t*2+fragPhases[i])*wobble;
+      fragVels[i][1]+=Math.cos(t*1.7+fragPhases[i]+1.1)*wobble;
+
+      // Fragment-fragment ATTRACT during regen (blob merging)
+      for(let j=0;j<NB;j++){
+        if(i===j) continue;
+        const fdx=blobs[j][0]-blobs[i][0], fdy=blobs[j][1]-blobs[i][1];
+        const fd=Math.hypot(fdx,fdy)+0.001;
+        if(fd<0.8){
+          const mergePull=regenProgress*0.0008/(fd+0.1);
+          fragVels[i][0]+=fdx/fd*mergePull;
+          fragVels[i][1]+=fdy/fd*mergePull;
+        }
+      }
+
+      // Increasing damping as surface tension restores
+      const damp=0.85+surfaceTension*0.12;
+      fragVels[i][0]*=damp;
+      fragVels[i][1]*=damp;
+      blobs[i][0]+=fragVels[i][0]*dt;
+      blobs[i][1]+=fragVels[i][1]*dt;
+
+      blobs[i][0]=Math.max(-AR*1.05,Math.min(AR*1.05,blobs[i][0]));
+      blobs[i][1]=Math.max(-1.08,Math.min(1.08,blobs[i][1]));
+    }
+
+    // Completed regen
+    if(regenProgress>=1.0){
+      expPhase=0;
+      pressure=0;
+      explosionStr=0;
+      // Restore targets to normal ranges
+      for(let i=0;i<NB;i++){
+        targets[i]=[...regenTargets[i]];
+        vels[i]=[fragVels[i][0],fragVels[i][1]];
+        fragVels[i]=[0,0];
+      }
+      retargetTimer=0;
+      showPhaseLabel('✦ RESTORED', 1000);
+      document.getElementById('iPhase').textContent='STABLE';
+      document.getElementById('iPress').textContent='0.000';
+      document.getElementById('iTens').textContent=(0.64+mode*0.04).toFixed(2);
+      SFX.regenEnd(); SFX.restored();
+    }
+
+    document.getElementById('iPress').textContent=regenProgress.toFixed(3);
+    return;
+  }
+
+  // ── PHASE 0: STABLE — normal physics ──
+  expPhase=0;
+  document.getElementById('iPhase').textContent='STABLE';
+  document.getElementById('iPress').textContent='0.000';
+
+  retargetTimer-=dt;
+  if(retargetTimer<=0){
+    retargetTimer=3+Math.random()*4;
+    for(let i=0;i<NB;i++)
+      targets[i]=[rnd(-AR*.72,AR*.72), rnd(-.72,.72)];
+  }
+
+  const speed=Math.min(mSpeed*12,1);
+  if(speed>.4) cur.classList.add('fast');
+  else cur.classList.remove('fast');
+
+  for(let i=0;i<NB;i++){
+    let tx=targets[i][0], ty=targets[i][1];
+    const dx=mouse[0]-blobs[i][0];
+    const dy=mouse[1]-blobs[i][1];
+    const dist=Math.hypot(dx,dy)+.001;
+
+    if(mode===0){
+      const drag=.55/(dist+.07);
+      tx+=mVel[0]*drag*11; ty+=mVel[1]*drag*11;
+      if(dist<.8){const push=Math.min(.28/(dist*dist+.01),3)*.1; tx-=dx*push; ty-=dy*push;}
+      tx+=Math.sin(t*.38+i*.6)*.006; ty+=Math.cos(t*.31+i*.8)*.005;
+    } else if(mode===1){
+      const f=Math.min(1.2/(dist+.04),.95);
+      tx=lerp(tx,mouse[0]+Math.cos(i*.8+t*.25)*.06,f*.45);
+      ty=lerp(ty,mouse[1]+Math.sin(i*.8+t*.25)*.06,f*.45);
+    } else if(mode===2){
+      if(dist<1.){const rep=1.8/(dist+.04); tx+=dx*rep*.13; ty+=dy*rep*.13;}
+      tx+=Math.sin(t*.28+i)*.006; ty+=Math.cos(t*.22+i)*.006;
+    } else if(mode===3){
+      const ang=Math.atan2(dy,dx)+Math.PI*.5;
+      const vf=.5/(dist+.12);
+      tx+=Math.cos(ang)*vf*.09; ty+=Math.sin(ang)*vf*.09;
+      tx+=dx*.025/(dist+.05);   ty+=dy*.025/(dist+.05);
+    } else if(mode===4){
+      ty+=.004;
+      if(blobs[i][1]>1.05){blobs[i][1]=-1.05; targets[i][1]=-1.05;}
+      if(dist<.7){tx+=dx*.07; ty+=dy*.07;}
+    } else if(mode===5){
+      const ang2=Math.atan2(dy,dx);
+      const ofs=i/NB*Math.PI*2;
+      const r2=.18+.12*(i%3);
+      tx=mouse[0]+Math.cos(ang2+ofs+t*.6)*r2*AR*.4;
+      ty=mouse[1]+Math.sin(ang2+ofs+t*.6)*r2*.4;
+    }
+
+    if(clickStr>.01){
+      const cx=blobs[i][0]-clickPos[0], cy=blobs[i][1]-clickPos[1];
+      const cd=Math.hypot(cx,cy)+.001;
+      const sf=clickStr*2.2/(cd*cd+.03);
+      tx+=cx/cd*sf*.35; ty+=cy/cd*sf*.35;
+    }
+
+    vels[i][0]=lerp(vels[i][0],(tx-blobs[i][0])*5.5,.14);
+    vels[i][1]=lerp(vels[i][1],(ty-blobs[i][1])*5.5,.14);
+    blobs[i][0]+=vels[i][0]*dt*1.4;
+    blobs[i][1]+=vels[i][1]*dt*1.4;
+    blobs[i][0]=Math.max(-AR*1.05,Math.min(AR*1.05,blobs[i][0]));
+    blobs[i][1]=Math.max(-1.08,Math.min(1.08,blobs[i][1]));
+  }
+
+  clickStr*=.93;
+  if(clickStr>.001) clickAge+=dt;
+  else { clickStr=0; clickAge=0; }
+
+  mVel[0]*=.82; mVel[1]*=.82; mSpeed*=.82;
+}
+
+// ════════════════════════════════════════
+// Main loop
+// ════════════════════════════════════════
+function render(){
+  requestAnimationFrame(render);
+  const now=performance.now();
+  const dt=Math.min((now-lastT)/1000,.05); lastT=now;
+  const t=(now-t0)/1000;
+  frame++;
+
+  fpsSmooth=lerp(fpsSmooth,1/dt,.05);
+  if(frame%55===0){
+    document.getElementById('navFps').textContent=Math.round(fpsSmooth)+' FPS';
+  }
+
+  curX=lerp(curX,curTX,.16); curY=lerp(curY,curTY,.16);
+  cur.style.left=curX+'px'; cur.style.top=curY+'px';
+
+  if(!simRunning) return;
+
+  physics(dt,t);
+  drawFX(t);
+
+  // Update pressure ring DOM element
+  if(expPhase===1 && pressure>0.1){
+    const rx=curX, ry=curY;
+    const rs=60+pressure*100;
+    pressRing.style.left=rx+'px';
+    pressRing.style.top=ry+'px';
+    pressRing.style.width=rs+'px';
+    pressRing.style.height=rs+'px';
+    pressRing.style.borderColor=`rgba(${100+pressure*150},${180+pressure*75},255,${pressure*0.8})`;
+    pressRing.style.boxShadow=`0 0 ${20+pressure*40}px rgba(80,160,255,${pressure*0.5}), inset 0 0 ${10+pressure*20}px rgba(80,160,255,${pressure*0.3})`;
+  } else {
+    pressRing.style.borderColor='rgba(100,180,255,0)';
+    pressRing.style.boxShadow='none';
+  }
+
+  // Upload uniforms
+  gl.uniform2fv(U.res,[W,H]);
+  gl.uniform1f(U.time,t);
+  gl.uniform2fv(U.mouse,mouse);
+  gl.uniform2fv(U.vel,mVel);
+  gl.uniform1f(U.speed,mSpeed);
+  gl.uniform1i(U.mode,mode);
+  gl.uniform1f(U.click,clickStr);
+  gl.uniform2fv(U.clickPos,clickPos);
+  gl.uniform1f(U.clickAge,clickAge);
+  gl.uniform1f(U.pressure,pressure);
+  gl.uniform1f(U.explosion,explosionStr);
+  gl.uniform1f(U.explosionAge,explosionAge);
+  gl.uniform1f(U.regenProgress,regenProgress);
+  gl.uniform2fv(U.explosionOrigin,explosionOrigin);
+  gl.uniform1f(U.phase,expPhase);
+  gl.uniform2fv(U.blobs,blobs.flat());
+  gl.uniform1fv(U.blobR,radii);
+
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+render();
+
+// ══════════════════════════════════════════════════════════════
+// ♪  SFX ENGINE — Calming · Premium · Liquid Chrome · Biophilic
+//    Web Audio API · Zero deps · Zero latency · No clipping
+// ══════════════════════════════════════════════════════════════
+const SFX = (() => {
+  let AC=null, M=null, lim=null, on=true;
+  const REGEN_SEC = 5.0;
+
+  // Persistent long-running node bundles
+  let _amb=null;   // idle ambient drone
+  let _chg=null;   // charge loop
+  let _rgn=null;   // regen tone
+  let _flw=null;   // mouse-flow continuous sound
+  let _hbt=null;   // heartbeat timer handle
+
+  // ── Boot (lazy, gesture-gated) ───────────────────────────
+  function _boot(){
+    if(AC) return;
+    AC = new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+    lim = AC.createDynamicsCompressor();
+    lim.threshold.value=-3; lim.knee.value=8;
+    lim.ratio.value=10; lim.attack.value=0.004; lim.release.value=0.25;
+    lim.connect(AC.destination);
+    M = AC.createGain(); M.gain.value=0.52; M.connect(lim);
+    setTimeout(_ambStart, 700);
+  }
+
+  function unlock(){ if(!AC) _boot(); if(AC.state==='suspended') AC.resume(); }
+
+  const NOW = ()=> AC ? AC.currentTime : 0;
+
+  // ── Noise factories ──────────────────────────────────────
+  // White noise
+  function _wn(sec){ return _nb(sec,false); }
+  // Brown noise (warmer, more organic)
+  function _bn(sec){
+    const n=Math.ceil(AC.sampleRate*sec), b=AC.createBuffer(1,n,AC.sampleRate), d=b.getChannelData(0);
+    let last=0;
+    for(let i=0;i<n;i++){ last=(last+(Math.random()*2-1)*0.018)/1.018; d[i]=Math.min(1,Math.max(-1,last*15)); }
+    return b;
+  }
+  function _nb(sec,brown=false){ return brown?_bn(sec):_wn_raw(sec); }
+  function _wn_raw(sec){
+    const n=Math.ceil(AC.sampleRate*sec), b=AC.createBuffer(1,n,AC.sampleRate), d=b.getChannelData(0);
+    for(let i=0;i<n;i++) d[i]=Math.random()*2-1; return b;
+  }
+
+  // ── Util ─────────────────────────────────────────────────
+  function _g(val=0){ const g=AC.createGain(); g.gain.value=val; return g; }
+  function _f(type,freq,q=1){ const f=AC.createBiquadFilter(); f.type=type; f.frequency.value=freq; f.Q.value=q; return f; }
+  function _pan(x=0.5){ const p=AC.createStereoPanner(); p.pan.value=(x*2-1)*0.6; return p; }
+  function _osc(type,freq){ const o=AC.createOscillator(); o.type=type; o.frequency.value=freq; return o; }
+
+  // Linear ramp helper (safe)
+  function _ramp(g,from,to,dur,t=NOW()){
+    g.gain.cancelScheduledValues(t);
+    g.gain.setValueAtTime(Math.max(from,0),t);
+    g.gain.linearRampToValueAtTime(Math.max(to,0), t+Math.max(dur,0.002));
+  }
+  // Exp decay helper
+  function _decay(g,from,to,dur,t=NOW()){
+    const f=Math.max(from,0.0001), tt=Math.max(to,0.0001);
+    g.gain.cancelScheduledValues(t);
+    g.gain.setValueAtTime(f,t);
+    g.gain.exponentialRampToValueAtTime(tt, t+Math.max(dur,0.002));
+  }
+
+  // Warm convolution reverb
+  function _rev(decSec=1.8, wet=0.3){
+    const n=Math.ceil(AC.sampleRate*decSec);
+    const b=AC.createBuffer(2,n,AC.sampleRate);
+    for(let c=0;c<2;c++){
+      const d=b.getChannelData(c);
+      for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/n,2.1)*(c?0.85:1);
+    }
+    const cv=AC.createConvolver(); cv.buffer=b;
+    const wg=_g(wet), dg=_g(1-wet*0.45);
+    // Returns a chain object: src → _revConn(chain,src,dst)
+    return {cv,wg,dg};
+  }
+  function _revConn({cv,wg,dg},src,dst){
+    src.connect(dg); dg.connect(dst);
+    src.connect(cv); cv.connect(wg); wg.connect(dst);
+  }
+
+  // Kill nodes safely
+  function _kill(...nodes){
+    for(const n of nodes){ try{ n&&n.stop&&n.stop(); n&&n.disconnect&&n.disconnect(); }catch(e){} }
+  }
+  function _killBundle(bundle, keys, delay=200){
+    const b={...bundle};
+    setTimeout(()=>{ for(const k of keys) try{ b[k]&&b[k].stop&&b[k].stop(); }catch(e){} },delay);
+  }
+
+  // Visual indicator
+  const _vBtn=()=>document.getElementById('sfxBtn');
+  function _vis(cls){
+    const b=_vBtn(); if(!b) return;
+    b.classList.remove('charging-s','exploding-s','regen-s');
+    if(cls) b.classList.add(cls);
+  }
+
+  // Amb duck/restore
+  function _duck(to=0.01, dur=0.4){ if(_amb) _ramp(_amb.g,_amb.g.gain.value,to,dur); }
+  function _unduck(dur=2.5){ if(_amb) _ramp(_amb.g,_amb.g.gain.value,0.09,dur); }
+
+  // ════════════════════════════════════════════════════════
+  // 1. AMBIENT — Soft futuristic chrome drone
+  //    Deep sine root + airy pad + subtle shimmer LFO
+  //    Ocean-floor sci-fi: calm, almost inaudible, just immersion
+  // ════════════════════════════════════════════════════════
+  function _ambStart(){
+    if(!AC||!on||_amb) return;
+    const t=NOW();
+    const g=_g(0); g.connect(M); _ramp(g,0,0.09,5,t);
+
+    // Root sub drone (40 Hz) — barely felt, not heard
+    const root=_osc('sine',40); 
+    const rootLFO=_osc('sine',0.055); const rootLG=_g(0.9);
+    rootLFO.connect(rootLG); rootLG.connect(root.frequency);
+    const gRoot=_g(0.5); root.connect(gRoot);
+
+    // Airy 5th (60 Hz triangle) — warmth
+    const fifth=_osc('triangle',60); const gFifth=_g(0.3); fifth.connect(gFifth);
+
+    // High shimmer (432 Hz) — chrome resonance, very soft
+    const shim=_osc('sine',432);
+    const shimLFO=_osc('sine',0.19); const shimLG=_g(0.018);
+    shimLFO.connect(shimLG); shimLG.connect(shim.frequency);
+    const gShim=_g(0.028); shim.connect(gShim);
+
+    // Airy synth pad — brown noise through narrow LP (ocean breath)
+    const padBuf=_bn(3); const padSrc=AC.createBufferSource();
+    padSrc.buffer=padBuf; padSrc.loop=true;
+    const padF=_f('lowpass',220,0.5); const gPad=_g(0.12);
+    // Breathing LFO on pad
+    const padLFO=_osc('sine',0.08); const padLG=_g(45);
+    padLFO.connect(padLG); padLG.connect(padF.frequency);
+    padSrc.connect(padF); padF.connect(gPad);
+
+    // Warm master LP — smooth out everything
+    const warmF=_f('lowpass',1100,0.5);
+    gRoot.connect(warmF); gFifth.connect(warmF);
+    gShim.connect(warmF); gPad.connect(warmF);
+    warmF.connect(g);
+
+    [root,fifth,shim,rootLFO,shimLFO,padLFO].forEach(o=>o.start(t));
+    padSrc.start(t);
+
+    _amb={g,root,fifth,shim,rootLFO,shimLFO,padLFO,padSrc};
+  }
+
+  // ════════════════════════════════════════════════════════
+  // 2. MOUSE FLOW — Realtime liquid movement sound
+  //    Speed-reactive: slow=gentle ripple, fast=chrome swirl
+  //    Uses continuous looping noise + BP filters + pan tracking
+  //    Sounds like mercury being displaced on a glass surface
+  // ════════════════════════════════════════════════════════
+  let _flowSpd=0; // smoothed speed for interpolation
+
+  function flow(rawSpeed, xNorm=0.5){
+    if(!AC||!on) return;
+    if(!_flw) _flowBoot();
+    if(!_flw) return;
+    const t=NOW();
+    // Smooth speed — prevents abrupt jumps
+    _flowSpd += (Math.min(rawSpeed,1) - _flowSpd) * 0.12;
+    const s=_flowSpd;
+
+    // Volume: near-zero at rest, gentle swell at speed
+    const vol1 = s * 0.10;  // low burble
+    const vol2 = s * 0.048; // high sparkle
+    const vol3 = Math.max(0,s-0.4)*0.06; // fast-only swirl
+
+    _flw.g1.gain.setTargetAtTime(vol1, t, 0.035);
+    _flw.g2.gain.setTargetAtTime(vol2, t, 0.045);
+    _flw.g3.gain.setTargetAtTime(vol3, t, 0.06);
+
+    // Filter pitch shifts with speed — higher speed = brighter sound
+    _flw.f1.frequency.setTargetAtTime(280+s*280, t, 0.06);
+    _flw.f2.frequency.setTargetAtTime(800+s*600, t, 0.07);
+    _flw.f3.frequency.setTargetAtTime(1400+s*1200, t, 0.08);
+
+    // Stereo pan follows cursor position
+    _flw.pan.pan.setTargetAtTime((xNorm*2-1)*0.55, t, 0.08);
+  }
+
+  function _flowBoot(){
+    if(!AC||_flw) return;
+    const t=NOW();
+
+    // One brown noise source feeding 3 BP layers
+    const buf=_bn(2.5);
+    const src=AC.createBufferSource(); src.buffer=buf; src.loop=true;
+
+    // Layer 1: Low burble (200-400 Hz) — slow liquid mass
+    const f1=_f('bandpass',280,2.8); const g1=_g(0);
+    // Layer 2: Mid sparkle (800-1400 Hz) — surface tension ripple
+    const f2=_f('bandpass',800,4.5); const g2=_g(0);
+    // Layer 3: High chrome swirl (1400-2600 Hz) — fast chrome shimmer
+    const f3=_f('bandpass',1400,6.0); const g3=_g(0);
+
+    const pan=_pan(0.5);
+    src.connect(f1); f1.connect(g1); g1.connect(pan);
+    src.connect(f2); f2.connect(g2); g2.connect(pan);
+    src.connect(f3); f3.connect(g3); g3.connect(pan);
+
+    // Subtle reverb on flow (makes it feel spatial)
+    const rv=_rev(0.9,0.18); _revConn(rv,pan,M);
+    // Also connect dry
+    pan.connect(M);
+
+    src.start(t);
+    _flw={src,f1,f2,f3,g1,g2,g3,pan};
+  }
+
+  function flowFade(){
+    if(!_flw) return;
+    const t=NOW();
+    _flw.g1.gain.setTargetAtTime(0,t,0.25);
+    _flw.g2.gain.setTargetAtTime(0,t,0.3);
+    _flw.g3.gain.setTargetAtTime(0,t,0.35);
+    _flowSpd=0;
+  }
+
+  // ════════════════════════════════════════════════════════
+  // 3. TOUCH — Soft liquid chrome drop
+  //    Like a single drop of mercury hitting a still pool
+  //    Glassy pop + watery descent + shimmer tail
+  // ════════════════════════════════════════════════════════
+  function touch(xNorm=0.5, yNorm=0.5){
+    if(!AC||!on) return;
+    const t=NOW();
+    const pitch=0.80+Math.random()*0.40; // ±25% pitch variation
+    const vol=0.12;
+    const pm=_pan(xNorm); pm.connect(M);
+
+    // Glass pop — fast sine descend (the impact moment)
+    const gO=_osc('sine',900*pitch);
+    gO.frequency.setValueAtTime(900*pitch,t);
+    gO.frequency.exponentialRampToValueAtTime(280*pitch,t+0.14);
+    const gG=_g(0);
+    gG.gain.setValueAtTime(vol*0.52,t); _decay(gG,vol*0.52,0.0001,0.16,t);
+    gO.connect(gG); gG.connect(pm); gO.start(t); gO.stop(t+0.18);
+
+    // Water descent — longer sine sweep (the ripple spreading)
+    const wO=_osc('sine',340*pitch);
+    wO.frequency.setValueAtTime(340*pitch,t+0.01);
+    wO.frequency.exponentialRampToValueAtTime(95*pitch,t+0.28);
+    const wG=_g(vol*0.6);
+    _decay(wG,vol*0.6,0.0001,0.3,t+0.01);
+    wO.connect(wG); wG.connect(pm); wO.start(t+0.01); wO.stop(t+0.32);
+
+    // Sub thud — body weight of the liquid
+    const sO=_osc('sine',70*pitch);
+    sO.frequency.setValueAtTime(70*pitch,t);
+    sO.frequency.exponentialRampToValueAtTime(25*pitch,t+0.2);
+    const sG=_g(vol*0.45);
+    _decay(sG,vol*0.45,0.0001,0.22,t);
+    sO.connect(sG); sG.connect(pm); sO.start(t); sO.stop(t+0.24);
+
+    // Chrome shimmer tail — BP noise burst (metallic texture)
+    const nb=_wn_raw(0.1); const ns=AC.createBufferSource(); ns.buffer=nb;
+    const bf=_f('bandpass',1400*pitch,5); const ng=_g(vol*0.18);
+    _decay(ng,vol*0.18,0.0001,0.1,t);
+    ns.connect(bf); bf.connect(ng); ng.connect(pm); ns.start(t); ns.stop(t+0.12);
+
+    // Sparkle overtone (very soft high sine)
+    const spO=_osc('sine',2200*pitch);
+    const spG=_g(0);
+    spG.gain.setValueAtTime(0.0001,t+0.005);
+    spG.gain.linearRampToValueAtTime(vol*0.08,t+0.02);
+    _decay(spG,vol*0.08,0.0001,0.22,t+0.02);
+    spO.connect(spG); spG.connect(pm); spO.start(t+0.005); spO.stop(t+0.28);
+  }
+
+  // ════════════════════════════════════════════════════════
+  // 4. CHARGE — Deep ambient swell + energy hum
+  //    Calming, hypnotic, like controlling liquid energy
+  //    Grows slowly: sub pulse → harmonic resonance → airy pressure
+  //    Never harsh — always soft and premium
+  // ════════════════════════════════════════════════════════
+  function chargeBegin(xNorm=0.5){
+    if(!AC||!on) return;
+    chargeEnd(); flowFade();
+    _duck(0.02,0.5);
+    _vis('charging-s');
+    const t=NOW();
+    const pm=_pan(xNorm); pm.connect(M);
+
+    // Root hum — sine, very smooth
+    const hum=_osc('sine',44);
+    const humF=_f('lowpass',180,1.2); const humG=_g(0);
+    hum.connect(humF); humF.connect(humG); humG.connect(pm); hum.start(t);
+
+    // Airy high tone — futuristic energy
+    const air=_osc('triangle',220);
+    const airF=_f('lowpass',300,0.8); const airG=_g(0);
+    air.connect(airF); airF.connect(airG); airG.connect(pm); air.start(t);
+
+    // Smooth noise swell — energy texture (brown, very filtered)
+    const nb=_bn(2); const ns=AC.createBufferSource(); ns.buffer=nb; ns.loop=true;
+    const nsF=_f('lowpass',200,0.6); const nsG=_g(0);
+    ns.connect(nsF); nsF.connect(nsG); nsG.connect(pm); ns.start(t);
+
+    _chg={hum,humF,humG,air,airF,airG,ns,nsF,nsG,pm,hbt:null};
+  }
+
+  function chargeTick(p){
+    if(!_chg||!on) return;
+    const t=NOW();
+    // Root swells: 44→160 Hz, stays smooth
+    _chg.hum.frequency.setTargetAtTime(44+p*116, t, 0.1);
+    _chg.humF.frequency.setTargetAtTime(150+p*600, t, 0.12);
+    _chg.humG.gain.setTargetAtTime(p*0.30, t, 0.07);
+
+    // Air tone rises: 220→480 Hz
+    _chg.air.frequency.setTargetAtTime(220+p*260, t, 0.12);
+    _chg.airG.gain.setTargetAtTime(p*p*0.12, t, 0.09);
+
+    // Noise swell appears at 20%+ pressure
+    _chg.nsF.frequency.setTargetAtTime(100+p*700, t, 0.12);
+    _chg.nsG.gain.setTargetAtTime(Math.max(0,p-0.2)*0.10, t, 0.08);
+
+    // Heartbeat: subtle sub pulses above 50% pressure
+    if(p>0.5 && !_hbt) _hbtStart();
+  }
+
+  function chargeEnd(){
+    if(!_chg) return;
+    const t=NOW();
+    _ramp(_chg.humG,_chg.humG.gain.value,0,0.25,t);
+    _ramp(_chg.airG,_chg.airG.gain.value,0,0.25,t);
+    _ramp(_chg.nsG,_chg.nsG.gain.value,0,0.25,t);
+    _killBundle(_chg,['hum','air','ns'],320);
+    _chg=null;
+    _hbtStop();
+    _vis('');
+    _unduck(2.2);
+  }
+
+  // ── Heartbeat — barely audible deep pulse ──
+  function _hbtStart(){
+    if(_hbt) return;
+    let beat=0;
+    function pulse(){
+      if(!AC||!on||!_chg){_hbt=null;return;}
+      const t=NOW();
+      // Two soft thumps (lub-dub pattern)
+      [[0,50,0.18],[0.1,42,0.14]].forEach(([d,f,v])=>{
+        const o=_osc('sine',f); const g=_g(0);
+        g.gain.setValueAtTime(0.0001,t+d);
+        g.gain.linearRampToValueAtTime(v,t+d+0.022);
+        _decay(g,v,0.0001,0.11,t+d+0.022);
+        o.connect(g); g.connect(M); o.start(t+d); o.stop(t+d+0.15);
+      });
+      beat++;
+      _hbt=setTimeout(pulse, Math.max(420,820-beat*30));
+    }
+    pulse();
+  }
+  function _hbtStop(){ if(_hbt){clearTimeout(_hbt);_hbt=null;} }
+
+  // ════════════════════════════════════════════════════════
+  // 5. BOOM — Cinematic liquid energy release
+  //    NOT a sharp explosion — a deep, dreamy pressure wave
+  //    Underwater slow-motion: sub bloom + chrome splash +
+  //    airy shockwave tail + glass harmonic shimmer
+  //    Sounds elegant, powerful, premium — not brutal
+  // ════════════════════════════════════════════════════════
+  function boom(p=0.5, xNorm=0.5){
+    if(!AC||!on) return;
+    chargeEnd(); flowFade();
+    _duck(0,0.05);
+    _vis('exploding-s');
+    setTimeout(()=>_vis(''),800);
+
+    const t=NOW(), vol=0.28+p*0.48;
+    const rv=_rev(2.8,0.42);
+
+    // ── Sub bloom — the weight (55→12 Hz)
+    const subO=_osc('sine',58);
+    subO.frequency.setValueAtTime(58,t);
+    subO.frequency.exponentialRampToValueAtTime(12,t+0.8);
+    const subG=_g(vol*1.1);
+    _decay(subG,vol*1.1,0.0001,0.85,t);
+    subO.connect(subG); subG.connect(M); subO.start(t); subO.stop(t+0.9);
+
+    // ── Liquid burst — brown noise through falling LP (chrome splash)
+    const lb=_bn(0.7); const ls=AC.createBufferSource(); ls.buffer=lb;
+    const lf=_f('lowpass',3200,0.7);
+    lf.frequency.setValueAtTime(3200,t); lf.frequency.exponentialRampToValueAtTime(160,t+0.65);
+    const lg=_g(vol*0.6);
+    _decay(lg,vol*0.6,0.0001,0.68,t);
+    ls.connect(lf); lf.connect(lg);
+    _revConn(rv,lg,M); ls.start(t); ls.stop(t+0.75);
+
+    // ── Airy shockwave — wide stereo whoosh (subtle)
+    const wb=_bn(0.5); const ws=AC.createBufferSource(); ws.buffer=wb;
+    const wf=_f('bandpass',120,0.6);
+    wf.frequency.setValueAtTime(80,t); wf.frequency.exponentialRampToValueAtTime(1600,t+0.18);
+    wf.frequency.exponentialRampToValueAtTime(60,t+0.5);
+    const wg=_g(0);
+    wg.gain.setValueAtTime(0.0001,t); wg.gain.linearRampToValueAtTime(vol*0.38,t+0.04);
+    _decay(wg,vol*0.38,0.0001,0.5,t+0.04);
+    const wp=AC.createStereoPanner();
+    wp.pan.setValueAtTime(-0.8,t); wp.pan.linearRampToValueAtTime(0.8,t+0.45);
+    ws.connect(wf); wf.connect(wg); wg.connect(wp); wp.connect(M);
+    ws.start(t); ws.stop(t+0.55);
+
+    // ── Chrome harmonic bloom — 5 ring frequencies, staggered
+    [88,132,176,264,352].forEach((f,k)=>{
+      const ro=_osc('sine',f*(1+p*0.12));
+      const rg=_g(0);
+      const d=0.05+k*0.025, sus=1.0+k*0.5+p*0.6;
+      rg.gain.setValueAtTime(0.0001,t+d);
+      rg.gain.linearRampToValueAtTime(vol*(0.14-k*0.02),t+d+0.06);
+      _decay(rg,vol*(0.14-k*0.02),0.0001,sus,t+d+0.06);
+      const rp=_pan(k%2===0?0.38:0.62);
+      ro.connect(rg); rg.connect(rp); rp.connect(M);
+      ro.start(t+d); ro.stop(t+d+sus+0.1);
+    });
+
+    // ── Glass particles scatter — soft high shimmer pops
+    for(let k=0;k<6;k++){
+      const gd=0.02+k*0.055+Math.random()*0.03;
+      setTimeout(()=>{
+        if(!AC||!on) return;
+        const nt=AC.currentTime;
+        const go=_osc('sine',(880+Math.random()*1100)*(0.9+Math.random()*0.2));
+        const gg=_g(0);
+        gg.gain.setValueAtTime(0.0001,nt);
+        gg.gain.linearRampToValueAtTime(vol*0.055,nt+0.012);
+        _decay(gg,vol*0.055,0.0001,0.38,nt+0.012);
+        const gp2=_pan(Math.random());
+        go.connect(gg); gg.connect(gp2); gp2.connect(M);
+        go.start(nt); go.stop(nt+0.42);
+      }, gd*1000);
+    }
+
+    setTimeout(()=>_unduck(3.5),1200);
+  }
+
+  // ════════════════════════════════════════════════════════
+  // 6. REGEN — Reverse liquid pull + magnetic merge
+  //    Like watching mercury reverse through time
+  //    Calming, meditative, deeply satisfying
+  //    Pentatonic water drops + reverse swell + magnetic hum
+  // ════════════════════════════════════════════════════════
+  function regenBegin(){
+    if(!AC||!on) return;
+    regenEnd();
+    _vis('regen-s');
+    const t=NOW();
+
+    // Magnetic pull tone — sine slowly rising (like attraction force)
+    const mag=_osc('sine',52);
+    mag.frequency.setValueAtTime(52,t);
+    mag.frequency.linearRampToValueAtTime(130,t+REGEN_SEC*0.65);
+    mag.frequency.linearRampToValueAtTime(104,t+REGEN_SEC);
+    const magG=_g(0);
+    magG.gain.setValueAtTime(0,t);
+    magG.gain.linearRampToValueAtTime(0.11,t+1.1);
+    magG.gain.linearRampToValueAtTime(0.04,t+REGEN_SEC);
+    mag.connect(magG); magG.connect(M); mag.start(t);
+
+    // Airy shimmer — reverse swell feeling
+    const shim=_osc('sine',528); // 528 Hz — healing/resonance frequency
+    const shimG=_g(0);
+    shimG.gain.setValueAtTime(0,t);
+    shimG.gain.linearRampToValueAtTime(0.045,t+1.8);
+    shimG.gain.linearRampToValueAtTime(0.015,t+REGEN_SEC);
+    shim.connect(shimG); shimG.connect(M); shim.start(t);
+
+    // Reverse liquid texture — brown noise, LP opens slowly
+    const nb=_bn(REGEN_SEC+1); const ns=AC.createBufferSource(); ns.buffer=nb;
+    const nsF=_f('lowpass',40,0.9);
+    nsF.frequency.setValueAtTime(40,t);
+    nsF.frequency.linearRampToValueAtTime(800,t+REGEN_SEC*0.6);
+    nsF.frequency.linearRampToValueAtTime(350,t+REGEN_SEC);
+    const nsG=_g(0);
+    nsG.gain.setValueAtTime(0,t);
+    nsG.gain.linearRampToValueAtTime(0.07,t+0.9);
+    nsG.gain.linearRampToValueAtTime(0.025,t+REGEN_SEC);
+    const rv=_rev(3.0,0.5);
+    ns.connect(nsF); nsF.connect(nsG);
+    _revConn(rv,nsG,M); ns.start(t); ns.stop(t+REGEN_SEC+1.5);
+
+    _rgn={mag,magG,shim,shimG,ns};
+
+    // Pentatonic drop sequence — C D E G A, as blobs merge
+    // Each drop: soft descending sine (water drop landing on liquid)
+    const penta=[262,294,330,392,440,523,587,659,784];
+    penta.forEach((f,k)=>{
+      const delay=0.6+k*0.52+Math.random()*0.28;
+      setTimeout(()=>{
+        if(!AC||!on) return;
+        const nt=AC.currentTime, pitch=0.92+Math.random()*0.16;
+        const pm=_pan(0.18+k*0.08);
+
+        // Drop body
+        const do2=_osc('sine',f*pitch*1.3);
+        do2.frequency.setValueAtTime(f*pitch*1.3,nt);
+        do2.frequency.exponentialRampToValueAtTime(f*pitch*0.65,nt+0.26);
+        const dg=_g(0);
+        dg.gain.setValueAtTime(0.0001,nt);
+        dg.gain.linearRampToValueAtTime(0.06,nt+0.014);
+        _decay(dg,0.06,0.0001,0.32,nt+0.014);
+        do2.connect(dg); dg.connect(pm); pm.connect(M);
+        do2.start(nt); do2.stop(nt+0.38);
+
+        // Ripple overtone
+        const ov=_osc('sine',f*pitch*2.05);
+        const og=_g(0);
+        og.gain.setValueAtTime(0.0001,nt+0.018);
+        og.gain.linearRampToValueAtTime(0.022,nt+0.035);
+        _decay(og,0.022,0.0001,0.5,nt+0.035);
+        ov.connect(og); og.connect(pm);
+        ov.start(nt+0.018); ov.stop(nt+0.56);
+      }, delay*1000);
+    });
+  }
+
+  function regenEnd(){
+    if(!_rgn) return;
+    const t=NOW();
+    _ramp(_rgn.magG,_rgn.magG.gain.value,0,0.8,t);
+    _ramp(_rgn.shimG,_rgn.shimG.gain.value,0,0.8,t);
+    _killBundle(_rgn,['mag','shim','ns'],900);
+    _rgn=null;
+    _vis('');
+  }
+
+  // ════════════════════════════════════════════════════════
+  // 7. RESTORED — Gentle pentatonic resolution
+  //    Like the last drop settling into place
+  //    Short, soft, satisfying — signals completion
+  // ════════════════════════════════════════════════════════
+  function restored(){
+    if(!AC||!on) return;
+    const t=NOW();
+    // Rising pentatonic shimmer (C E G B D)
+    [262,330,392,494,588].forEach((f,k)=>{
+      const d=k*0.11;
+      const o=_osc('sine',f*(0.97+Math.random()*0.06));
+      const g=_g(0);
+      g.gain.setValueAtTime(0.0001,t+d);
+      g.gain.linearRampToValueAtTime(0.072,t+d+0.015);
+      _decay(g,0.072,0.0001,0.52,t+d+0.015);
+      const p2=_pan(0.22+k*0.14);
+      o.connect(g); g.connect(p2); p2.connect(M);
+      o.start(t+d); o.stop(t+d+0.58);
+      // Octave shimmer
+      const ov=_osc('sine',f*2*(0.99+Math.random()*0.02));
+      const og=_g(0);
+      og.gain.setValueAtTime(0.0001,t+d+0.025);
+      og.gain.linearRampToValueAtTime(0.022,t+d+0.04);
+      _decay(og,0.022,0.0001,0.4,t+d+0.04);
+      ov.connect(og); og.connect(p2);
+      ov.start(t+d+0.025); ov.stop(t+d+0.48);
+    });
+    _unduck(3.0);
+  }
+
+  // ── SFX Toggle button ────────────────────────────────
+  const _btn=document.getElementById('sfxBtn');
+  if(_btn){
+    _btn.addEventListener('click',e=>{
+      e.stopPropagation(); unlock();
+      on=!on; _btn.classList.toggle('off',!on);
+      if(!on){ chargeEnd(); regenEnd(); flowFade(); _hbtStop(); }
+      else   { _ambStart(); }
+    });
+  }
+
+  return { unlock, touch, flow, flowFade, chargeBegin, chargeTick, chargeEnd,
+           boom, regenBegin, regenEnd, restored };
+
+})(); // end SFX
+
+// ══════════════════════════════════════════════════════════════
+
+// ════════════════════════════════════════
+// Loading sequence
+// ════════════════════════════════════════
+const loader = document.getElementById('loader');
+const lpct   = document.getElementById('lpct');
+const steps  = [
+  'Loading WebGL context...',
+  'Compiling shaders...',
+  'Building fluid simulation...',
+  'Initializing explosion physics...',
+  'Calibrating chrome reflections...',
+  'Loading audio engine...',
+  'Arming overload system...',
+  'Ready.',
+];
+let si=0;
+const stepInterval=setInterval(()=>{
+  si++;
+  if(si<steps.length) lpct.textContent=steps[si];
+  if(si>=steps.length-1){
+    clearInterval(stepInterval);
+    setTimeout(()=>{
+      loader.classList.add('gone');
+      simRunning=true;
+      document.getElementById('nav').classList.add('visible');
+      document.getElementById('hero').classList.add('visible');
+      document.getElementById('infopanel').classList.add('visible');
+      document.getElementById('modes').classList.add('visible');
+      document.getElementById('sfxBtn').classList.add('show');
+      document.querySelectorAll('.bracket').forEach(b=>b.classList.add('visible'));
+      showPhaseLabel('HOLD TO CHARGE — RELEASE TO DETONATE', 2500);
+    },300);
+  }
+},320);
+</script>
+</body>
+</html>
+
